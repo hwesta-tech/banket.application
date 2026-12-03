@@ -1620,9 +1620,9 @@ recopie os valores; não crie variável de cor fora dele. No código do produto 
   DNS pelo Cloudflare (proxy), que guarda CSS/JS em cache: ao alterá-los, suba o `?v=` dos links no `index.html`.
   Publicar = salvar o arquivo.
 - **Agendamento da demonstração** (formulário de `#contato`): acoplado à Agenda do Manager Hwesta
-  (`/var/www/hwesta/manager`, calendário público `crm-banket`, 30 min, Google Meet + e-mail pelo Resend). O navegador
+  (`/var/www/hwesta/manager`, calendário público `banket`, 30 min, Google Meet + e-mail pelo Resend). O navegador
   só chama `/api/agenda/slots` (GET), `/api/agenda/bookings` (POST) e `/api/agenda/ics/<token>` (GET) no próprio
-  domínio; o Nginx repassa ao contêiner do Manager (`127.0.0.1:4329`, `/api/public/agenda/crm-banket/…`) com
+  domínio; o Nginx repassa ao contêiner do Manager (`127.0.0.1:4329`, `/api/public/agenda/banket/…`) com
   `snippets/banket-agenda-proxy.conf`, método restrito por rota, `limit_req` por IP real (`conf.d/banket-site.conf`,
   `CF-Connecting-IP`) e sem cookies. Não há chave de API no site: usa-se o modo público do Manager, que aplica limite
   por IP, campo-isca `website` e máximo de 3 chamadas abertas por e-mail. Plano e volume de eventos vão em `notes`.
