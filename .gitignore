@@ -42,6 +42,9 @@ playwright-report/
 design-system/uploads/
 scrapping/
 base/
+# imagens e planilhas coletadas dos sites dos buffets (Banket Busca); ficam só na VPS
+/busca/
+/sites.csv
 
 # backlogs gerados no Figma (capturas e listas de ajustes; ficam só na VPS)
 /backlog/
