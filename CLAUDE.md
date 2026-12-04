@@ -9,7 +9,7 @@ pós-evento (NPS + CSAT, link público por e-mail) e a **assinatura do próprio 
 cobrança pelo Stripe, no modelo do Yosp).
 
 - Produção: <https://app.banket.com.br> (VPS `synka-main`, código em `/var/www/banket`)
-- Repositório: `git@github.com:synka-saas/banket.application.git` (branch `main`)
+- Repositório: `git@github.com:hwesta-tech/banket.application.git` (branch `main`)
 - Idioma do código, das mensagens, dos commits e da UI: **português**
 - Leitura complementar: [README.md](README.md) (setup local), [DEPLOY.md](DEPLOY.md) (VPS, Nginx, blue-green) e
   [help/DEPLOY.md](help/DEPLOY.md) (Central de Ajuda: conteúdo, publicação, rollback)

@@ -87,7 +87,7 @@ inicialização do container). E o `make rollback` volta o código, mas **não**
 ## Primeira instalação
 
 ```bash
-git clone git@github.com:synka-saas/banket.application.git /var/www/banket
+git clone git@github.com:hwesta-tech/banket.application.git /var/www/banket
 cd /var/www/banket
 cp .env.example .env
 # Edite o .env: senhas fortes para POSTGRES_PASSWORD e APP_DB_PASSWORD,
