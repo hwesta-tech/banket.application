@@ -151,5 +151,14 @@ const id = 'busca-unica';
       }
     });
     texto.addEventListener('blur', () => setTimeout(fechar, 120));
+    // GTM: evento busca_buffets no submit (Enter sem sugestão escolhida ou botão), só com o campo preenchido e antes
+    // da navegação. Escolher uma sugestão navega direto (window.location) e não passa por aqui.
+    form.addEventListener('submit', () => {
+      const termo = texto.value.trim().toLowerCase();
+      if (!termo) return;
+      const w = window as unknown as { dataLayer?: unknown[] };
+      w.dataLayer = w.dataLayer || [];
+      w.dataLayer.push({ event: 'busca_buffets', search_location: 'home', search_term: termo });
+    });
   }
 </script>

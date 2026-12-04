@@ -18,7 +18,7 @@ const { criterios = {}, cidade = null, variante = 'destaque' } = Astro.props;
 const id = `fb-${variante}`;
 ---
 
-<form class:list={['fbusca', `fbusca--${variante}`]} method="get" action={caminhoVitrine('/buscar')} role="search" aria-label="Buscar buffets">
+<form class:list={['fbusca', `fbusca--${variante}`]} method="get" action={caminhoVitrine('/buscar')} role="search" aria-label="Buscar buffets" data-busca-interna>
   <div class="fbusca-campos">
     <CampoNome id={`${id}-nome`} valor={criterios.nome} />
     <div class="field">
@@ -38,6 +38,28 @@ const id = `fb-${variante}`;
 </form>
 
 <script>
+  // GTM: evento busca_buffets_interna no submit (Enter ou botão), síncrono, antes da navegação. Tipo vai pelo texto da
+  // opção; cidade só pelo nome ("Santo André · SP" → "santo andré"). Campo vazio vai como ''.
+  const norm = (v: string | undefined | null) => (v ?? '').trim().toLowerCase();
+  for (const form of document.querySelectorAll<HTMLFormElement>('[data-busca-interna]')) {
+    form.addEventListener('submit', () => {
+      const tipo = form.querySelector<HTMLSelectElement>('select[name=tipo]');
+      const nomeBuffet = norm(form.querySelector<HTMLInputElement>('[data-nome-texto]')?.value);
+      const tipoEvento = tipo?.value ? norm(tipo.selectedOptions[0]?.text) : '';
+      const cidade = norm(form.querySelector<HTMLInputElement>('[data-cidade-texto]')?.value.split(' · ')[0]);
+      const w = window as unknown as { dataLayer?: unknown[] };
+      w.dataLayer = w.dataLayer || [];
+      w.dataLayer.push({
+        event: 'busca_buffets_interna',
+        search_location: 'pagina_busca',
+        buffet_name: nomeBuffet,
+        event_type: tipoEvento,
+        search_city: cidade,
+        search_term: [nomeBuffet, tipoEvento, cidade].filter(Boolean).join(' | '),
+      });
+    });
+  }
+
   // Resultados no celular: a busca fica recolhida num resumo tocável (sem JavaScript, o formulário fica aberto)
   for (const resumo of document.querySelectorAll<HTMLElement>('[data-resumo-busca]')) {
     resumo.classList.add('vr-resumo--js');
