@@ -832,8 +832,9 @@ Locação do orçamento e no "Espaço padrão" de Configurações › Empresa. E
 Rascunho com destinatário (responsável do evento ou e-mail do cliente) e select **Modelo** (modelos ativos com as
 variáveis aplicadas no servidor; o padrão preenche assunto/mensagem). Até 5 destinatários, PDF anexado. O envio abre (ou
 continua) a **conversa** do usuário com o cliente no evento (`obterOuCriarConversa` + `enviarNaConversa`): remetente
-`"<usuário> · <empresa>" <MAIL_FROM>`, `Reply-To` = endereço da conversa (`r-<token>@RESEND_INBOUND_DOMAIN`; sem o
-domínio, o e-mail do usuário), `In-Reply-To`/`References` com os ids já conhecidos. Grava a mensagem de saída (PDF em
+`"<usuário> · <empresa>" <r-<token>@RESEND_INBOUND_DOMAIN>` (o próprio endereço da conversa, `fromEmail` do `sendMail`)
+e o mesmo endereço no `Reply-To`, para a resposta voltar à thread até em cliente que ignora o Reply-To (sem o domínio,
+sai pelo `MAIL_FROM` com Reply-To no e-mail do usuário); `In-Reply-To`/`References` com os ids já conhecidos. Grava a mensagem de saída (PDF em
 `anexos`), `enviado_em`/`enviado_para` na versão e `email_enviado` na timeline.
 
 ### Inbox — `/inbox`, `/inbox/:id`, `/eventos/:id/mensagens` (`server/conversas.ts`, `server/inbox/receber.ts`, `components/inbox/Conversa.astro`)
@@ -845,7 +846,9 @@ domínio, o e-mail do usuário), `In-Reply-To`/`References` com os ids já conhe
   Todas as consultas levam o fragmento `VISIVEL` (`isAdmin(user) OR usuario_id = user.id`); fora do escopo → UserError.
 - **Recebimento** (Resend Receiving, GA; o produto "Inboxes" do Resend não é usado): o domínio `RESEND_INBOUND_DOMAIN`
   tem MX apontando para o Resend; `POST /api/webhooks/resend` verifica a assinatura Svix (`RESEND_WEBHOOK_SECRET`),
-  registra o evento em `resend_events` (duplicado → 200) e processa: `email.received` → conversa pelo token do
+  registra o evento em `resend_events` (duplicado → 200) e processa: `email.received` → só se algum destinatário é do
+  domínio de respostas ou do `MAIL_FROM` (`destinadoAoBanket`: a conta do Resend é a da Hwesta, compartilhada com os
+  outros sistemas, e o webhook recebe os e-mails de todos os domínios; os demais são ignorados sem ler o corpo) → conversa pelo token do
   destinatário (ou por `In-Reply-To`/`References` contra `mensagens.message_id`) → corpo/cabeçalhos pela Receiving API e
   anexos (≤ 10 MB, até 10; a URL de download vale 1 h) em `mensagens/{eventoId}/…` → `receberMensagem` (não lidas + 1,
   timeline `email_recebido`); `email.delivered|bounced|complained|failed|delivery_delayed` → status da mensagem pelo
@@ -1580,7 +1583,7 @@ recopie os valores; não crie variável de cor fora dele. No código do produto 
 | `DATABASE_URL` / `DATABASE_URL_SYSTEM` | montadas pelo compose; defina à mão só fora do Docker |
 | `JWT_SECRET` | sessão, onboarding e print token (≥ 32 caracteres, obrigatório) |
 | `APP_URL` | URL pública nos links de e-mail |
-| `RESEND_API_KEY` / `MAIL_FROM` | e-mail; **obrigatório em produção**. Para o Inbox a chave precisa ser de **acesso completo** (uma chave "sending only" recebe 401 na Receiving API) |
+| `RESEND_API_KEY` / `MAIL_FROM` | e-mail; **obrigatório em produção**. A chave é a da conta Resend da Hwesta, padronizada no Manager (`RESEND_API_KEY` em `/var/www/hwesta/manager/.env.segredos`): ao trocá-la lá, copie para o `.env` e faça `make deploy`. Para o Inbox a chave precisa ser de **acesso completo** (uma chave "sending only" recebe 401 na Receiving API) |
 | `STRIPE_AMBIENTE` / `STRIPE_SECRET_KEY_DEV` / `STRIPE_WEBHOOK_SECRET_DEV` / `STRIPE_SECRET_KEY_PROD` / `STRIPE_WEBHOOK_SECRET_PROD` / `STRIPE_API_VERSION` / `STRIPE_PIX_EXPIRES_SECONDS` | cobrança da assinatura. `STRIPE_AMBIENTE=prod` usa o par `_PROD`; vazio ou `dev`, o par `_DEV` (sandbox) — `ambienteStripe` em `lib/stripe.ts`. Chave secreta + segredo `whsec_…` do webhook `/api/webhooks/stripe` de cada conta, versão fixa da API, validade do QR Pix (padrão 24 h). `STRIPE_SECRET_KEY`/`STRIPE_WEBHOOK_SECRET` sem sufixo ainda valem e têm prioridade (legado). `stripe-bootstrap.mjs` usa `_PROD` com `--live` e `_DEV` sem. Mudar o `.env` exige `make deploy`. Sem a chave, a contratação pelo app fica oculta |
 | `RESEND_INBOUND_DOMAIN` / `RESEND_WEBHOOK_SECRET` | Inbox: domínio que recebe as respostas (`respostas.banket.com.br`, MX → Resend) e segredo `whsec_…` do webhook `/api/webhooks/resend`; sem o domínio, o Reply-To é o e-mail do usuário; sem o segredo, o webhook responde 503 |
 | `OPENAI_TOKEN` / `OPENAI_MODEL` / `OPENAI_IMAGE_MODEL` | IA do template: sugestões de fontes/cores (padrão `gpt-4.1-mini`) e imagens de fundo (padrão `gpt-image-2`) |

@@ -274,8 +274,9 @@ export interface EnvioNaConversa {
 
 /**
  * Envia um e-mail dentro da conversa (proposta, resposta ou mensagem nova) e grava a mensagem de saída.
- * Remetente: "<usuário> · <empresa>" no endereço da empresa; Reply-To: endereço da conversa (ou o e-mail do usuário
- * quando o recebimento não está configurado).
+ * Remetente: "<usuário> · <empresa>" no próprio endereço da conversa (r-<token>@<RESEND_INBOUND_DOMAIN>), que também
+ * vai no Reply-To: a resposta do cliente volta para a thread mesmo em cliente de e-mail que ignora o Reply-To. Sem o
+ * domínio de recebimento, sai pelo MAIL_FROM com Reply-To no e-mail do usuário.
  */
 export async function enviarNaConversa(
   db: Db,
@@ -286,13 +287,15 @@ export async function enviarNaConversa(
   const { rows } = await db.query<{ token: string }>('SELECT token FROM conversas WHERE id = $1', [conversaId]);
   if (!rows[0]) throw new UserError('Conversa não encontrada.');
   const empresa = await carregarEmpresa(db);
-  const replyTo = enderecoResposta(rows[0].token) ?? user.email;
+  const daConversa = enderecoResposta(rows[0].token);
+  const replyTo = daConversa ?? user.email;
   const resultado = await sendMail({
     to: envio.para,
     subject: envio.assunto,
     html: mensagemHtml(envio.texto, empresa.nome, envio.rodape),
     text: envio.texto,
     fromName: `${user.nome} · ${empresa.nome}`,
+    fromEmail: daConversa ?? undefined,
     replyTo,
     headers: await cabecalhosDeResposta(db, conversaId),
     attachments: envio.anexos?.map<MailAttachment>((a) => ({ filename: a.nome, content: a.conteudo, contentType: a.tipo ?? undefined })),

@@ -16,3 +16,21 @@ describe('dominioReservado', () => {
     expect(dominioReservado('a@teste.com')).toBe(false);
   });
 });
+
+describe('remetente', () => {
+  it('usa o MAIL_FROM, com nome e/ou endereço próprios', async () => {
+    const { remetente } = await import('./mail');
+    const antes = process.env.MAIL_FROM;
+    process.env.MAIL_FROM = 'Banket <contato@banket.com.br>';
+    try {
+      expect(remetente()).toBe('Banket <contato@banket.com.br>');
+      expect(remetente('Ana · Buffet X')).toBe('"Ana · Buffet X" <contato@banket.com.br>');
+      expect(remetente('Ana · Buffet X', 'r-abc@respostas.banket.com.br')).toBe('"Ana · Buffet X" <r-abc@respostas.banket.com.br>');
+      expect(remetente(undefined, 'r-abc@respostas.banket.com.br')).toBe('"Banket" <r-abc@respostas.banket.com.br>');
+      expect(remetente('A "<x>"', 'r-abc@respostas.banket.com.br')).toBe('"A x" <r-abc@respostas.banket.com.br>');
+    } finally {
+      if (antes === undefined) delete process.env.MAIL_FROM;
+      else process.env.MAIL_FROM = antes;
+    }
+  });
+});

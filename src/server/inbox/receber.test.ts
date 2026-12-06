@@ -44,3 +44,15 @@ describe('mapearStatus', () => {
     expect(mapearStatus('contact.created')).toBeNull();
   });
 });
+
+describe('destinadoAoBanket', () => {
+  it('aceita só destinatários dos domínios do Banket', async () => {
+    const { destinadoAoBanket } = await import('./receber');
+    const dominios = ['respostas.banket.com.br', 'banket.com.br'];
+    expect(destinadoAoBanket(['r-0123456789abcdef0123@respostas.banket.com.br'], dominios)).toBe(true);
+    expect(destinadoAoBanket(['Banket <nao-responda@Banket.com.br>'], dominios)).toBe(true);
+    expect(destinadoAoBanket(['vendas1@embarke.com.br', 'celia@embarke.com.br'], dominios)).toBe(false);
+    expect(destinadoAoBanket(['x@sub.banket.com.br'], dominios)).toBe(false);
+    expect(destinadoAoBanket(['r-0123456789abcdef0123@respostas.banket.com.br'], [null, ''])).toBe(false);
+  });
+});

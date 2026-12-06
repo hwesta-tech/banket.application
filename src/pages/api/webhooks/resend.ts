@@ -5,6 +5,7 @@
 import type { APIRoute } from 'astro';
 import { verificarAssinaturaSvix } from '../../../lib/resendWebhook';
 import { resendReceiving } from '../../../lib/resendReceiving';
+import { dominioDoRemetente } from '../../../lib/mail';
 import { dominioRespostas } from '../../../server/conversas';
 import { EventoIgnorado, marcarEventoResend, processarEventoResend, registrarEventoResend } from '../../../server/inbox/receber';
 
@@ -48,7 +49,7 @@ export const POST: APIRoute = async ({ request }) => {
   if (estado === 'duplicado') return json(200, { received: true, duplicate: true });
 
   try {
-    await processarEventoResend(evento, { receiving: resendReceiving, dominio: dominioRespostas() });
+    await processarEventoResend(evento, { receiving: resendReceiving, dominio: dominioRespostas(), dominiosExtras: [dominioDoRemetente()] });
     await marcarEventoResend(evento.id, null);
     return json(200, { received: true });
   } catch (err) {

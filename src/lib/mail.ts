@@ -14,8 +14,10 @@ export interface MailMessage {
   text?: string;
   /** Um ou mais endereços de resposta (o Inbox usa o endereço da conversa) */
   replyTo?: string | string[];
-  /** Só o nome de exibição do remetente; o endereço continua o de MAIL_FROM */
+  /** Nome de exibição do remetente */
   fromName?: string;
+  /** Endereço do remetente no lugar do de MAIL_FROM (o Inbox usa o endereço da conversa, r-<token>@<domínio>) */
+  fromEmail?: string;
   /** Cabeçalhos extras (In-Reply-To, References…) */
   headers?: Record<string, string>;
   attachments?: MailAttachment[];
@@ -46,17 +48,29 @@ export function enderecoDe(remetente: string): string {
   return (m ? m[1] : remetente).trim();
 }
 
-/** Remetente com nome de exibição próprio sobre o endereço de MAIL_FROM. */
-export function remetente(fromName?: string): string {
+/** Remetente com nome de exibição e/ou endereço próprios sobre o MAIL_FROM. */
+export function remetente(fromName?: string, fromEmail?: string): string {
   const base = env('MAIL_FROM') ?? REMETENTE_PADRAO;
-  if (!fromName) return base;
-  const nome = fromName.replace(/["<>\r\n]/g, '').trim();
-  return nome ? `"${nome}" <${enderecoDe(base)}>` : base;
+  const endereco = fromEmail?.replace(/[\s"<>]/g, '') || enderecoDe(base);
+  const nome = (fromName ?? (fromEmail ? nomeDe(base) : '')).replace(/["<>\r\n]/g, '').trim();
+  if (!fromName && !fromEmail) return base;
+  return nome ? `"${nome}" <${endereco}>` : endereco;
+}
+
+/** Domínio do endereço de MAIL_FROM (respostas a e-mails antigos caem nele). */
+export function dominioDoRemetente(): string {
+  return enderecoDe(env('MAIL_FROM') ?? REMETENTE_PADRAO).split('@')[1]?.toLowerCase() ?? '';
+}
+
+/** Nome de exibição de um remetente "Nome <endereco>" (vazio quando é só o endereço). */
+function nomeDe(remetente: string): string {
+  const m = remetente.match(/^\s*"?([^"<]*?)"?\s*</);
+  return m ? m[1].trim() : '';
 }
 
 export async function sendMail(message: MailMessage): Promise<MailResult> {
   const apiKey = env('RESEND_API_KEY');
-  const from = remetente(message.fromName);
+  const from = remetente(message.fromName, message.fromEmail);
   const destinatarios = [message.to].flat();
   const replyTo = message.replyTo === undefined ? undefined : [message.replyTo].flat();
 

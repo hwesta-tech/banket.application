@@ -39,6 +39,21 @@ export function extrairToken(enderecos: string[], dominio: string | null): strin
   return null;
 }
 
+/**
+ * O e-mail é para o Banket? A conta do Resend é compartilhada com outros sistemas e o webhook recebe os e-mails de
+ * todos os domínios: só os destinados ao domínio de respostas (ou aos domínios extras, como o do MAIL_FROM, onde uma
+ * resposta pode cair pelos cabeçalhos de encadeamento) são lidos.
+ */
+export function destinadoAoBanket(enderecos: string[], dominios: (string | null | undefined)[]): boolean {
+  const aceitos = new Set(dominios.filter((d): d is string => !!d).map((d) => d.trim().toLowerCase()));
+  if (!aceitos.size) return false;
+  return enderecos.some((bruto) => {
+    const puro = (bruto.match(/<([^>]+)>/)?.[1] ?? bruto).trim().toLowerCase();
+    const dominio = puro.split('@')[1];
+    return !!dominio && aceitos.has(dominio);
+  });
+}
+
 /** Ids de mensagem dos cabeçalhos In-Reply-To e References ("<a@b> <c@d>"). */
 export function extrairReferencias(headers: Record<string, string>): { inReplyTo: string | null; referencias: string[] } {
   const ids = (v: string | undefined) => (v ? (v.match(/<[^<>\s]+>/g) ?? []) : []);
@@ -136,6 +151,8 @@ async function destinoPorReferencias(ids: string[]): Promise<Destino | null> {
 export interface DepsReceber {
   receiving: ResendReceiving;
   dominio: string | null;
+  /** Outros domínios do Banket aceitos para achar a conversa pelos cabeçalhos (ex.: o do MAIL_FROM) */
+  dominiosExtras?: string[];
 }
 
 export async function processarEventoResend(e: EventoResend, deps: DepsReceber): Promise<void> {
@@ -154,6 +171,7 @@ async function receberEmail(e: EventoResend, deps: DepsReceber): Promise<void> {
   const emailId = typeof e.data.email_id === 'string' ? e.data.email_id : null;
   if (!emailId) throw new EventoIgnorado('evento sem email_id');
   const destinatarios = [...strs(e.data.to), ...strs(e.data.cc), ...strs(e.data.received_for)];
+  if (!destinadoAoBanket(destinatarios, [deps.dominio, ...(deps.dominiosExtras ?? [])])) throw new EventoIgnorado('outro domínio');
 
   let destino = await destinoPorToken(extrairToken(destinatarios, deps.dominio));
   const email = await deps.receiving.obterEmail(emailId);
