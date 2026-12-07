@@ -10,7 +10,7 @@ import { dataHora } from '../../lib/datas';
 import { html, raw } from '../../lib/html';
 import { svgIcone } from '../../lib/icones';
 import { estaFiltrando, pageInfo, pageParams, searchTerm, withQuery } from '../../lib/pagination';
-import { dominioRespostas, listarConversas, listarUsuariosComConversas } from '../../server/conversas';
+import { contasInstagramDoUsuario, dominioRespostas, listarConversas, listarUsuariosComConversas } from '../../server/conversas';
 import '../../styles/inbox.css';
 
 const user = Astro.locals.user;
@@ -21,20 +21,26 @@ const filtro = filtroParam === 'nao_lidas' || filtroParam === 'instagram' || (fi
 const arquivadas = url.searchParams.get('arquivadas') === '1';
 const page = pageParams(url);
 
-const { rows: conversas, total, usuarios } = await withTenant(user.tenantId, async (db) => ({
+const igConta = url.searchParams.get('ig') || null;
+const { rows: conversas, total, usuarios, contasIg } = await withTenant(user.tenantId, async (db) => ({
   ...(await listarConversas(
     db,
     user,
-    { filtro, busca: searchTerm(url), usuarioId: admin ? url.searchParams.get('usuario') || null : null, arquivadas },
+    { filtro, busca: searchTerm(url), usuarioId: admin ? url.searchParams.get('usuario') || null : null, arquivadas, igConta },
     page
   )),
   usuarios: admin ? await listarUsuariosComConversas(db) : [],
+  contasIg: await contasInstagramDoUsuario(db, user),
 }));
 
 const tableData = conversas.map((c) => ({
   assunto: html`<a class="link inbox-assunto ${c.nao_lidas > 0 ? 'nao-lida' : ''}" href="/inbox/${c.id}">${
     c.nao_lidas > 0 ? html`<span class="inbox-ponto" aria-hidden="true"></span>` : ''
-  }${c.canal === 'instagram' ? html`<span class="inbox-canal" title="Direct do Instagram">${raw(svgIcone('brand-instagram', 14))}</span>` : ''}${c.assunto}</a>${
+  }${c.canal === 'instagram' ? html`<span class="inbox-canal" title="${['Direct do Instagram', c.ig_conta_username ? `@${c.ig_conta_username}` : '', c.ig_unidade ?? ''].filter(Boolean).join(' · ')}">${raw(svgIcone('brand-instagram', 14))}</span>` : ''}${c.assunto}${
+    c.canal === 'instagram' && contasIg.length > 1 && (c.ig_unidade || c.ig_conta_username)
+      ? html`<span class="inbox-via">· ${c.ig_unidade ?? `@${c.ig_conta_username}`}</span>`
+      : ''
+  }</a>${
     c.ultimo_trecho
       ? html`<span class="inbox-trecho"><span class="inbox-direcao">${c.ultima_direcao === 'entrada' ? 'Cliente:' : 'Você:'}</span> ${c.ultimo_trecho}</span>`
       : ''
@@ -56,6 +62,7 @@ const semDominio = !dominioRespostas();
   <PageToolbar
     searchPlaceholder="Pesquisar por cliente, evento, assunto, e-mail ou @ do Instagram"
     filter={admin && usuarios.length ? { name: 'usuario', placeholder: 'Todos os responsáveis', options: usuarios.map((u) => ({ value: u.id, label: u.nome })) } : undefined}
+    filters={contasIg.length > 1 ? [{ name: 'ig', placeholder: 'Todas as contas do Instagram', options: contasIg.map((c) => ({ value: c.ig_user_id, label: c.rotulo })) }] : []}
   >
     <a class="btn btn-secondary btn-md" href={withQuery(url, { arquivadas: arquivadas ? null : '1', page: null })}>
       {arquivadas ? 'Ver ativas' : 'Ver arquivadas'}

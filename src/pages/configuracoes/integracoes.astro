@@ -1,23 +1,36 @@
 ---
-// Configurações › Integrações (owner/admin, recurso configuracoes): conexão do Instagram da empresa (login do
-// Instagram; server/instagram.ts). Conectar leva a /api/integracoes/instagram/conectar; o retorno volta para cá.
+// Configurações › Integrações (owner/admin, recurso configuracoes): contas do Instagram da empresa (várias, uma por
+// unidade/filial; login do Instagram, server/instagram.ts) e a matriz de permissões usuário × conta (quem vê e quem
+// gerencia o Direct de cada uma; vale para todos os papéis). Conectar leva a /api/integracoes/instagram/conectar.
 import AppLayout from '../../layouts/AppLayout.astro';
 import Button from '../../components/ui/Button.astro';
 import SectionCard from '../../components/ui/SectionCard.astro';
 import Icon from '../../components/ui/Icon.astro';
 import { handleFormPost } from '../../lib/actions';
+import { ROLE_LABELS, type Role } from '../../lib/auth';
+import { withTenant } from '../../lib/db';
 import { configSubmenuDoPlano } from '../../lib/nav';
 import { podeUsarEm } from '../../lib/planos/gating';
 import { instagramConfigurado } from '../../lib/instagram';
-import { contaInstagram, desconectarInstagram } from '../../server/instagram';
+import { espacosParaSelecao } from '../../server/espacos';
+import { contasInstagram, definirUnidadeInstagram, desconectarInstagram, matrizInstagram, salvarMatrizInstagram } from '../../server/instagram';
 
 const { tenantId } = Astro.locals.user;
+const texto = (v: unknown) => (typeof v === 'string' ? v : '');
 
 if (Astro.request.method === 'POST') {
   return handleFormPost(Astro, async (data) => {
     if (data._action === 'desconectar_instagram') {
-      await desconectarInstagram(tenantId);
-      return 'Instagram desconectado. As mensagens deixam de chegar ao Banket.';
+      await desconectarInstagram(tenantId, texto(data.conta_id));
+      return 'Instagram desconectado. As mensagens dessa conta deixam de chegar; o histórico e as permissões continuam guardados.';
+    }
+    if (data._action === 'unidade_instagram') {
+      await definirUnidadeInstagram(tenantId, texto(data.conta_id), texto(data.espaco_id) || null);
+      return 'Unidade da conta salva.';
+    }
+    if (data._action === 'matriz_instagram') {
+      const n = await salvarMatrizInstagram(tenantId, data);
+      return n ? 'Permissões salvas.' : 'Nenhuma permissão mudou.';
     }
     return 'Nada a fazer.';
   });
@@ -25,55 +38,145 @@ if (Astro.request.method === 'POST') {
 
 const temConfiguracoes = podeUsarEm(Astro.locals.plano, 'configuracoes');
 const configurado = instagramConfigurado();
-const conta = await contaInstagram(tenantId);
+const [contas, matriz, espacos] = await Promise.all([
+  contasInstagram(tenantId),
+  matrizInstagram(tenantId),
+  withTenant(tenantId, (db) => espacosParaSelecao(db)),
+]);
 const fmt = (d: Date) => new Date(d).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
-const vencido = conta ? new Date(conta.token_expira_em).getTime() < Date.now() : false;
+const vencido = (c: (typeof contas)[number]) => new Date(c.token_expira_em).getTime() < Date.now();
+const rotuloConta = (c: (typeof contas)[number]) => (c.username ? `@${c.username}` : (c.nome ?? 'Conta do Instagram'));
 ---
 <AppLayout title="Integrações" heading="Configurações / Integrações" submenu={configSubmenuDoPlano(temConfiguracoes)} submenuActive="integracoes">
-  <SectionCard title="Instagram" icon="brand-instagram" description="Mensagens do Direct da empresa no Banket, junto das negociações.">
-    {conta ? (
-      <div class="ig-conta">
-        {conta.foto_url ? <img class="ig-foto" src={conta.foto_url} alt="" width="48" height="48" referrerpolicy="no-referrer" /> : <span class="ig-foto ig-foto-vazia"><Icon name="brand-instagram" size={22} /></span>}
-        <div class="ig-dados">
-          <strong>{conta.username ? `@${conta.username}` : conta.nome ?? 'Conta conectada'}</strong>
-          <span class="ig-meta">
-            Conectada em {fmt(conta.conectado_em)}{conta.conectado_por_nome ? ` por ${conta.conectado_por_nome}` : ''} · acesso válido até {fmt(conta.token_expira_em)} (renovado automaticamente)
-          </span>
-          <span>
-            {vencido
-              ? <span class="badge badge-danger">Acesso vencido: conecte de novo</span>
-              : conta.webhook_ativo
-                ? <span class="badge badge-success">Recebendo mensagens</span>
-                : <span class="badge badge-warning">Mensagens ainda não confirmadas</span>}
-          </span>
-          {conta.ultimo_erro && <small class="ig-erro">{conta.ultimo_erro}</small>}
-        </div>
-        <form method="post" class="ig-acoes">
-          {configurado && <Button href="/api/integracoes/instagram/conectar" variant="secondary" size="sm" icon="refresh">Conectar de novo</Button>}
-          <Button type="submit" variant="danger" size="sm" name="_action" value="desconectar_instagram"
-            data-confirm="Desconectar o Instagram?" data-confirm-texto="As mensagens do Direct deixam de chegar ao Banket. O histórico já recebido continua nas negociações.">Desconectar</Button>
-        </form>
-      </div>
-    ) : (
-      <div class="ig-vazio">
+  <SectionCard title="Instagram" icon="brand-instagram" description="Mensagens do Direct no Inbox do Banket. Conecte uma conta por unidade (filial) e defina abaixo quem vê cada uma.">
+    {contas.length > 0 && (
+      <ul class="ig-lista">
+        {contas.map((conta) => (
+          <li class="ig-conta">
+            {conta.foto_url ? <img class="ig-foto" src={conta.foto_url} alt="" width="48" height="48" referrerpolicy="no-referrer" /> : <span class="ig-foto ig-foto-vazia"><Icon name="brand-instagram" size={22} /></span>}
+            <div class="ig-dados">
+              <strong>{rotuloConta(conta)}{conta.espaco_nome && <span class="ig-unidade"> · {conta.espaco_nome}</span>}</strong>
+              <span class="ig-meta">
+                {conta.desconectado_em
+                  ? `Desconectada em ${fmt(conta.desconectado_em)}`
+                  : `Conectada em ${fmt(conta.conectado_em)}${conta.conectado_por_nome ? ` por ${conta.conectado_por_nome}` : ''} · acesso válido até ${fmt(conta.token_expira_em)} (renovado automaticamente)`}
+              </span>
+              <span>
+                {conta.desconectado_em
+                  ? <span class="badge">Desconectada</span>
+                  : vencido(conta)
+                    ? <span class="badge badge-danger">Acesso vencido: conecte de novo</span>
+                    : conta.webhook_ativo
+                      ? <span class="badge badge-success">Recebendo mensagens</span>
+                      : <span class="badge badge-warning">Mensagens ainda não confirmadas</span>}
+              </span>
+              {conta.ultimo_erro && !conta.desconectado_em && <small class="ig-erro">{conta.ultimo_erro}</small>}
+              {espacos.length > 0 && (
+                <form method="post" class="ig-unidade-form">
+                  <input type="hidden" name="_action" value="unidade_instagram" />
+                  <input type="hidden" name="conta_id" value={conta.id} />
+                  <label for={`ig-esp-${conta.id}`}>Unidade</label>
+                  <select id={`ig-esp-${conta.id}`} name="espaco_id">
+                    <option value="">Sem unidade</option>
+                    {espacos.map((e) => <option value={e.id} selected={e.id === conta.espaco_id}>{e.nome}</option>)}
+                  </select>
+                  <Button type="submit" variant="secondary" size="sm">Salvar</Button>
+                </form>
+              )}
+            </div>
+            <form method="post" class="ig-acoes">
+              <input type="hidden" name="conta_id" value={conta.id} />
+              {configurado && (conta.desconectado_em || vencido(conta)) && <Button href="/api/integracoes/instagram/conectar" variant="secondary" size="sm" icon="refresh">Conectar de novo</Button>}
+              {!conta.desconectado_em && (
+                <Button type="submit" variant="danger" size="sm" name="_action" value="desconectar_instagram"
+                  data-confirm={`Desconectar ${rotuloConta(conta)}?`} data-confirm-texto="As mensagens do Direct dessa conta deixam de chegar ao Banket. O histórico e as permissões continuam guardados para quando ela for conectada de novo.">Desconectar</Button>
+              )}
+            </form>
+          </li>
+        ))}
+      </ul>
+    )}
+    <div class="ig-vazio">
+      {contas.length === 0 && (
         <p>
           Conecte a conta profissional do Instagram da empresa (comercial ou de criador) para receber no Banket as mensagens
-          do Direct e responder por aqui. Não precisa de Página do Facebook.
+          do Direct e responder por aqui. Não precisa de Página do Facebook. Tem filiais? Conecte uma conta por unidade.
         </p>
-        {configurado
-          ? <Button href="/api/integracoes/instagram/conectar" icon="brand-instagram">Conectar Instagram</Button>
-          : <p class="field-hint">A conexão com o Instagram ainda está sendo configurada no Banket.</p>}
-      </div>
-    )}
+      )}
+      {configurado
+        ? <Button href="/api/integracoes/instagram/conectar" icon="brand-instagram" variant={contas.length ? 'secondary' : 'primary'}>{contas.length ? 'Conectar outra conta' : 'Conectar Instagram'}</Button>
+        : <p class="field-hint">A conexão com o Instagram ainda está sendo configurada no Banket.</p>}
+      {contas.length > 0 && configurado && (
+        <span class="field-hint">O Instagram conecta a conta em que você está logado no navegador. Para conectar outra, entre com ela no Instagram antes (ou saia e escolha a conta na tela de login).</span>
+      )}
+    </div>
   </SectionCard>
+
+  {contas.length > 0 && (
+    <SectionCard title="Quem vê cada conta" icon="lock" description="Vale para todos, inclusive proprietários e administradores. Ver: lê as conversas. Gerenciar: também responde, vincula a evento e arquiva. Sem acesso, as conversas da conta não aparecem no Inbox.">
+      <form method="post" class="ig-matriz-form">
+        <input type="hidden" name="_action" value="matriz_instagram" />
+        <div class="ig-matriz-rolagem">
+          <table class="ig-matriz">
+            <thead>
+              <tr>
+                <th scope="col">Usuário</th>
+                {contas.map((c) => (
+                  <th scope="col">
+                    {rotuloConta(c)}
+                    {c.espaco_nome && <span class="ig-matriz-unidade">{c.espaco_nome}</span>}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {matriz.usuarios.map((u) => (
+                <tr>
+                  <th scope="row">
+                    <span class="ig-matriz-nome">{u.nome}</span>
+                    <span class="ig-matriz-papel">{ROLE_LABELS[u.role as Role] ?? u.role} · {u.email}</span>
+                  </th>
+                  {contas.map((c) => {
+                    const nivel: string = matriz.acessos[c.id]?.[u.id] ?? '';
+                    return (
+                      <td>
+                        <select name={`acesso:${c.id}:${u.id}`} aria-label={`${u.nome} em ${rotuloConta(c)}`}>
+                          <option value="" selected={nivel === ''}>Sem acesso</option>
+                          <option value="ver" selected={nivel === 'ver'}>Ver</option>
+                          <option value="gerenciar" selected={nivel === 'gerenciar'}>Gerenciar</option>
+                        </select>
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div class="ig-matriz-acoes">
+          <Button type="submit" variant="primary" data-carregando="Salvando…">Salvar permissões</Button>
+        </div>
+      </form>
+    </SectionCard>
+  )}
 </AppLayout>
 
 <style>
+  .ig-lista {
+    list-style: none;
+    margin: 0 0 var(--space-5);
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
   .ig-conta {
     display: flex;
     align-items: flex-start;
     gap: var(--space-4);
     flex-wrap: wrap;
+    padding-bottom: var(--space-4);
+    border-bottom: 1px solid var(--border-subtle);
   }
   .ig-foto {
     width: 48px;
@@ -96,12 +199,30 @@ const vencido = conta ? new Date(conta.token_expira_em).getTime() < Date.now() :
     flex: 1;
     min-width: 220px;
   }
+  .ig-unidade {
+    color: var(--text-secondary);
+    font-weight: var(--fw-regular);
+  }
   .ig-meta {
     color: var(--text-secondary);
     font-size: var(--fs-13);
   }
   .ig-erro {
     color: var(--danger);
+  }
+  .ig-unidade-form {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+  }
+  .ig-unidade-form label {
+    font-size: var(--fs-13);
+    color: var(--text-secondary);
+  }
+  .ig-unidade-form select {
+    max-width: 260px;
   }
   .ig-acoes {
     display: flex;
@@ -117,5 +238,54 @@ const vencido = conta ? new Date(conta.token_expira_em).getTime() < Date.now() :
   .ig-vazio p {
     margin: 0;
     color: var(--text-body);
+  }
+  .ig-matriz-rolagem {
+    overflow-x: auto;
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-lg);
+  }
+  .ig-matriz {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  .ig-matriz th,
+  .ig-matriz td {
+    padding: var(--space-3) var(--space-4);
+    border-bottom: 1px solid var(--border-subtle);
+    text-align: left;
+    vertical-align: middle;
+  }
+  .ig-matriz thead th {
+    background: var(--clay-25);
+    font-size: var(--fs-13);
+    font-weight: var(--fw-medium);
+    white-space: nowrap;
+  }
+  .ig-matriz tbody tr:last-child th,
+  .ig-matriz tbody tr:last-child td {
+    border-bottom: 0;
+  }
+  .ig-matriz tbody th {
+    font-weight: var(--fw-regular);
+  }
+  .ig-matriz-nome {
+    display: block;
+    font-weight: var(--fw-medium);
+    color: var(--text-heading);
+  }
+  .ig-matriz-papel,
+  .ig-matriz-unidade {
+    display: block;
+    font-size: var(--fs-12);
+    color: var(--text-secondary);
+    font-weight: var(--fw-regular);
+  }
+  .ig-matriz select {
+    min-width: 140px;
+  }
+  .ig-matriz-acoes {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: var(--space-4);
   }
 </style>

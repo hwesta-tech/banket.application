@@ -38,7 +38,7 @@ const { evento, conversas, conversa, modelos } = await withTenant(user.tenantId,
   const todas = [...conversas, ...arquivadas];
   // Uma só conversa visível: a thread aparece direto na aba
   const unica = todas.length === 1 ? await carregarConversa(db, user, todas[0].id) : null;
-  if (unica && unica.nao_lidas > 0) await marcarComoLida(db, unica.id);
+  if (unica && unica.nao_lidas > 0 && unica.pode_gerenciar) await marcarComoLida(db, unica.id);
   return { evento, conversas: todas, conversa: unica, modelos: await modelosParaEvento(db, id) };
 });
 

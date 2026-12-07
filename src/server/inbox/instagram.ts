@@ -1,7 +1,8 @@
 // Direct do Instagram no Inbox: processamento dos eventos guardados pelo webhook (instagram_events) e resposta pela
-// Send API. Cada pessoa que escreve para a conta da empresa vira UMA conversa (canal 'instagram', ig_contato_id =
-// IGSID), sem evento até a equipe usar "Criar pedido" ou "Vincular a um evento". Sem dono (usuario_id NULL) até
-// alguém responder: conversa sem dono é visível a toda a equipe.
+// Send API. Cada pessoa que escreve para uma conta da empresa (a empresa pode ter várias, uma por unidade) vira UMA
+// conversa (canal 'instagram', ig_conta_id = conta da empresa, ig_contato_id = IGSID), sem evento até a equipe usar
+// "Criar pedido" ou "Vincular a um evento". Quem vê e quem responde é a matriz instagram_acessos (server/conversas.ts:
+// VISIVEL e pode_gerenciar); o primeiro a responder vira o responsável.
 // Janela da Meta: resposta livre até 24 h da última mensagem do cliente; de 24 h a 7 dias só com a tag HUMAN_AGENT
 // (sempre escrita por uma pessoa: nada automático usa esta função); depois disso, só pelo app do Instagram.
 // Idempotente: a mensagem é única pelo ig_mid (o eco do que a empresa enviou não duplica) e o aviso no WhatsApp tem
@@ -20,7 +21,7 @@ import {
   perfilContatoInstagram,
   type ContatoInstagram,
 } from '../../lib/instagram';
-import { tenantDaContaInstagram, tokenDaEmpresa } from '../instagram';
+import { tenantDaContaInstagram, tokenDaConta } from '../instagram';
 import { gerarTokenConversa, trecho, type AnexoMensagem, type ConversaDetalhe } from '../conversas';
 import { registrarTimeline } from '../timeline';
 import { avisarWhatsapp } from '../whatsapp';
@@ -120,10 +121,10 @@ export async function processarEventoDirect(ev: EventoDirect): Promise<'ok' | 'i
   // Antes da transação (chamadas externas): perfil do contato, se ainda não temos ou está velho, e anexos
   const atual = await withTenant(tenantId, async (db) => {
     const { rows } = await db.query<{ ig_perfil_em: Date | null }>(
-      `SELECT ig_perfil_em FROM conversas WHERE canal = 'instagram' AND ig_contato_id = $1`,
-      [contato]
+      `SELECT ig_perfil_em FROM conversas WHERE canal = 'instagram' AND ig_conta_id = $1 AND ig_contato_id = $2`,
+      [conta, contato]
     );
-    return { existe: Boolean(rows[0]), perfilEm: rows[0]?.ig_perfil_em ?? null, acesso: await tokenDaEmpresa(db) };
+    return { perfilEm: rows[0]?.ig_perfil_em ?? null, acesso: await tokenDaConta(db, conta) };
   });
   let perfil: ContatoInstagram | null = null;
   if (atual.acesso && (!atual.perfilEm || Date.now() - new Date(atual.perfilEm).getTime() > PERFIL_VALE_MS)) {
@@ -141,16 +142,16 @@ export async function processarEventoDirect(ev: EventoDirect): Promise<'ok' | 'i
   const gravada = await withTenant(tenantId, async (db) => {
     const assunto = perfil ? nomeDoContato(perfil) : 'Contato do Instagram';
     const { rows: conv } = await db.query<{ id: string; evento_id: string | null; ig_username: string | null; ig_nome: string | null }>(
-      `INSERT INTO conversas (tenant_id, canal, assunto, token, ig_contato_id, ig_username, ig_nome, ig_foto_url, ig_perfil_em)
-       VALUES ($1, 'instagram', left($2, 255), $3, $4, left($5, 100), left($6, 200), $7, CASE WHEN $8::boolean THEN now() END)
-       ON CONFLICT (tenant_id, ig_contato_id) WHERE canal = 'instagram' DO UPDATE SET
+      `INSERT INTO conversas (tenant_id, canal, assunto, token, ig_contato_id, ig_username, ig_nome, ig_foto_url, ig_perfil_em, ig_conta_id)
+       VALUES ($1, 'instagram', left($2, 255), $3, $4, left($5, 100), left($6, 200), $7, CASE WHEN $8::boolean THEN now() END, $9)
+       ON CONFLICT (tenant_id, ig_conta_id, ig_contato_id) WHERE canal = 'instagram' DO UPDATE SET
          assunto = CASE WHEN $8::boolean THEN EXCLUDED.assunto ELSE conversas.assunto END,
          ig_username = COALESCE(EXCLUDED.ig_username, conversas.ig_username),
          ig_nome = COALESCE(EXCLUDED.ig_nome, conversas.ig_nome),
          ig_foto_url = COALESCE(EXCLUDED.ig_foto_url, conversas.ig_foto_url),
          ig_perfil_em = COALESCE(EXCLUDED.ig_perfil_em, conversas.ig_perfil_em)
        RETURNING id, evento_id, ig_username, ig_nome`,
-      [tenantId, assunto, gerarTokenConversa(), contato, perfil?.username ?? null, perfil?.nome ?? null, perfil?.foto_url ?? null, Boolean(perfil)]
+      [tenantId, assunto, gerarTokenConversa(), contato, perfil?.username ?? null, perfil?.nome ?? null, perfil?.foto_url ?? null, Boolean(perfil), conta]
     );
     const c = conv[0];
     const deFinal = eco ? de : nomeDoContato(c);
@@ -231,7 +232,8 @@ export async function processarPendentesInstagram(ids?: string[]): Promise<{ pro
 // ---------------------------------------------------------------------------
 /** Responde no Direct. Quem responde primeiro vira o dono da conversa. */
 export async function responderInstagram(db: Db, user: SessionUser, conversa: ConversaDetalhe, texto: string): Promise<{ delivered: boolean }> {
-  if (conversa.canal !== 'instagram' || !conversa.ig_contato_id) throw new UserError('Esta conversa não é do Instagram.');
+  if (conversa.canal !== 'instagram' || !conversa.ig_contato_id || !conversa.ig_conta_id) throw new UserError('Esta conversa não é do Instagram.');
+  if (!conversa.pode_gerenciar) throw new UserError('Você só pode ver as conversas desta conta do Instagram. Peça acesso de gerenciar a um administrador.');
   const corpo = texto.trim();
   if (corpo.length > LIMITE_TEXTO_INSTAGRAM) {
     throw new UserError(`O Instagram aceita até ${LIMITE_TEXTO_INSTAGRAM} caracteres por mensagem (esta tem ${corpo.length}). Divida em duas.`, 'texto');
@@ -240,8 +242,8 @@ export async function responderInstagram(db: Db, user: SessionUser, conversa: Co
   if (janela === 'fechada') {
     throw new UserError('Já passaram 7 dias da última mensagem do cliente: o Instagram não deixa mais responder por aqui. Responda pelo app do Instagram ou aguarde o cliente escrever de novo.');
   }
-  const acesso = await tokenDaEmpresa(db);
-  if (!acesso) throw new UserError('O Instagram da empresa não está conectado (ou o acesso venceu). Conecte em Configurações › Integrações.');
+  const acesso = await tokenDaConta(db, conversa.ig_conta_id);
+  if (!acesso) throw new UserError('Esta conta do Instagram está desconectada (ou o acesso venceu). Conecte de novo em Configurações › Integrações.');
 
   let mid: string | null;
   try {
@@ -279,6 +281,7 @@ export async function responderInstagram(db: Db, user: SessionUser, conversa: Co
 /** Liga (ou desliga, com null) a conversa do Instagram a um evento; o cliente do evento passa a ser o da conversa. */
 export async function vincularEvento(db: Db, user: SessionUser, conversa: ConversaDetalhe, eventoId: string | null): Promise<void> {
   if (conversa.canal !== 'instagram') throw new UserError('Só conversas do Instagram podem mudar de evento.');
+  if (!conversa.pode_gerenciar) throw new UserError('Você só pode ver as conversas desta conta do Instagram.');
   if (eventoId) {
     const { rows } = await db.query<{ cliente_id: string | null }>('SELECT cliente_id FROM eventos WHERE id = $1', [eventoId]);
     if (!rows[0]) throw new UserError('Evento não encontrado.', 'evento_id');

@@ -352,3 +352,8 @@
 .janela-instagram.fechada {
   color: var(--danger);
 }
+
+.inbox-via {
+  color: var(--text-muted);
+  font-weight: var(--fw-regular);
+}

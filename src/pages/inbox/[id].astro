@@ -42,12 +42,12 @@ let eventos: { id: string; rotulo: string }[] = [];
 try {
   ({ conversa, modelos, eventos } = await withTenant(user.tenantId, async (db) => {
     const conversa = await carregarConversa(db, user, id);
-    if (conversa.nao_lidas > 0) await marcarComoLida(db, id);
+    if (conversa.nao_lidas > 0 && conversa.pode_gerenciar) await marcarComoLida(db, id);
     const instagram = conversa.canal === 'instagram';
     return {
       conversa,
       modelos: !instagram && conversa.evento_id ? await modelosParaEvento(db, conversa.evento_id) : [],
-      eventos: instagram && !conversa.evento_id ? await eventosParaVincular(db) : [],
+      eventos: instagram && !conversa.evento_id && conversa.pode_gerenciar ? await eventosParaVincular(db) : [],
     };
   }));
 } catch (err) {

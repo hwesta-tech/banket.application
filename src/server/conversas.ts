@@ -2,8 +2,9 @@
 // server/inbox/instagram.ts): uma por pessoa, pode ficar sem evento até "Criar pedido" / "Vincular a um evento".
 // Cada conversa de e-mail tem um endereço de resposta próprio (r-<token>@<RESEND_INBOUND_DOMAIN>) usado como Reply-To;
 // o que o cliente responde chega pelo webhook do Resend (server/inbox/receber.ts) e cai aqui como mensagem de entrada.
-// Permissões: owner/admin veem todas as conversas da empresa; usuário comum, só as suas (usuario_id) e as do Instagram
-// ainda sem dono (quem responde primeiro vira o dono).
+// Permissões: e-mail — owner/admin veem todas as conversas da empresa; usuário comum, só as suas (usuario_id).
+// Instagram — matriz instagram_acessos (usuário × conta, 'ver' ou 'gerenciar'), para todos os papéis; conversa de
+// conta que saiu da empresa fica com os proprietários.
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { emSequencia, type Db } from '../lib/db';
@@ -88,6 +89,12 @@ export interface ConversaResumo {
   arquivada: boolean;
   total_mensagens: number;
   ig_contato_id: string | null;
+  /** Conta da empresa que recebeu o Direct (ig_user_id), o @ dela e a unidade */
+  ig_conta_id: string | null;
+  ig_conta_username: string | null;
+  ig_unidade: string | null;
+  /** Pode responder, vincular e arquivar (e-mail: sempre que vê; Instagram: nível 'gerenciar' na matriz) */
+  pode_gerenciar: boolean;
   ig_username: string | null;
   ig_nome: string | null;
   ig_foto_url: string | null;
@@ -128,11 +135,21 @@ export interface FiltrosConversas {
   usuarioId?: string | null;
   eventoId?: string | null;
   arquivadas?: boolean;
+  /** Só uma conta do Instagram (ig_user_id) */
+  igConta?: string | null;
 }
 
 // Escopo de visibilidade: $1 = usuário é admin, $2 = id do usuário (os dois primeiros parâmetros de toda consulta).
-// Conversa do Instagram sem dono fica visível a todos (é a fila de quem ainda não foi atendido).
-const VISIVEL = "($1::boolean OR c.usuario_id = $2::uuid OR (c.usuario_id IS NULL AND c.canal = 'instagram'))";
+// Instagram: linha na matriz para a conta da conversa; conta que não está mais na empresa → só proprietários.
+const acessoIg = (filtro: string) =>
+  `EXISTS (SELECT 1 FROM instagram_acessos a JOIN instagram_contas ic ON ic.id = a.conta_id
+            WHERE ic.ig_user_id = c.ig_conta_id AND a.usuario_id = $2::uuid ${filtro})`;
+const ORFA_DO_DONO = `(NOT EXISTS (SELECT 1 FROM instagram_contas ic WHERE ic.ig_user_id = c.ig_conta_id)
+   AND EXISTS (SELECT 1 FROM tenant_usuarios tu WHERE tu.usuario_id = $2::uuid AND tu.role = 'owner'))`;
+const porCanal = (instagram: string) =>
+  `(CASE WHEN c.canal = 'instagram' THEN (${instagram} OR ${ORFA_DO_DONO}) ELSE ($1::boolean OR c.usuario_id = $2::uuid) END)`;
+const VISIVEL = porCanal(acessoIg(''));
+const GERENCIA = porCanal(acessoIg("AND a.nivel = 'gerenciar'"));
 const escopo = (user: SessionUser) => [isAdmin(user), user.id];
 
 const SELECT_RESUMO = `
@@ -140,9 +157,12 @@ const SELECT_RESUMO = `
          c.usuario_id, u.nome AS usuario_nome, c.assunto, c.participantes, c.ultima_mensagem_em, c.ultima_direcao,
          c.ultimo_trecho, c.nao_lidas, c.arquivada,
          (SELECT count(*) FROM mensagens m WHERE m.conversa_id = c.id) AS total_mensagens,
-         c.ig_contato_id, c.ig_username, c.ig_nome, c.ig_foto_url, c.ig_ultima_entrada_em
+         c.ig_contato_id, c.ig_username, c.ig_nome, c.ig_foto_url, c.ig_ultima_entrada_em,
+         c.ig_conta_id, ica.username AS ig_conta_username, esp.nome AS ig_unidade, ${GERENCIA} AS pode_gerenciar
     FROM conversas c
     LEFT JOIN eventos e ON e.id = c.evento_id
+    LEFT JOIN instagram_contas ica ON ica.ig_user_id = c.ig_conta_id
+    LEFT JOIN espacos esp ON esp.id = ica.espaco_id
     LEFT JOIN clientes cl ON cl.id = COALESCE(c.cliente_id, e.cliente_id)
     LEFT JOIN usuarios u ON u.id = c.usuario_id`;
 
@@ -152,12 +172,13 @@ export async function listarConversas(
   f: FiltrosConversas,
   page: PageParams
 ): Promise<{ rows: ConversaResumo[]; total: number }> {
-  const params: unknown[] = [...escopo(user), f.arquivadas ?? false, f.busca ?? null, f.usuarioId ?? null, f.eventoId ?? null];
+  const params: unknown[] = [...escopo(user), f.arquivadas ?? false, f.busca ?? null, f.usuarioId ?? null, f.eventoId ?? null, f.igConta ?? null];
   const where = `WHERE ${VISIVEL} AND c.arquivada = $3
                    AND ($4::text IS NULL OR c.assunto ILIKE $4 OR e.titulo ILIKE $4 OR cl.nome ILIKE $4 OR array_to_string(c.participantes, ' ') ILIKE $4
                         OR c.ig_username ILIKE $4 OR c.ig_nome ILIKE $4)
                    AND ($5::uuid IS NULL OR c.usuario_id = $5)
                    AND ($6::uuid IS NULL OR c.evento_id = $6)
+                   AND ($7::text IS NULL OR c.ig_conta_id = $7)
                    ${f.filtro === 'nao_lidas' ? 'AND c.nao_lidas > 0' : ''}
                    ${f.filtro === 'minhas' ? 'AND c.usuario_id = $2::uuid' : ''}
                    ${f.filtro === 'instagram' ? "AND c.canal = 'instagram'" : ''}`;
@@ -165,7 +186,7 @@ export async function listarConversas(
     () => db.query<ConversaResumo>(
       `${SELECT_RESUMO} ${where}
         ORDER BY c.ultima_mensagem_em DESC NULLS LAST, c.created_at DESC
-        LIMIT $7 OFFSET $8`,
+        LIMIT $8 OFFSET $9`,
       [...params, page.pageSize, page.offset]
     ),
     () => db.query<{ total: number }>(
@@ -185,10 +206,21 @@ export async function listarUsuariosComConversas(db: Db): Promise<{ id: string; 
   return rows;
 }
 
+/** Contas do Instagram que o usuário vê (filtro do Inbox), com a unidade. */
+export async function contasInstagramDoUsuario(db: Db, user: SessionUser): Promise<{ ig_user_id: string; rotulo: string }[]> {
+  const { rows } = await db.query<{ ig_user_id: string; username: string | null; unidade: string | null }>(
+    `SELECT ic.ig_user_id, ic.username, e.nome AS unidade
+       FROM instagram_acessos a JOIN instagram_contas ic ON ic.id = a.conta_id LEFT JOIN espacos e ON e.id = ic.espaco_id
+      WHERE a.usuario_id = $1 ORDER BY ic.conectado_em`,
+    [user.id]
+  );
+  return rows.map((r) => ({ ig_user_id: r.ig_user_id, rotulo: [r.username ? `@${r.username}` : 'Instagram', r.unidade].filter(Boolean).join(' · ') }));
+}
+
 /** Mensagens recebidas ainda não lidas, no escopo do usuário (contador do menu). */
 export async function contarNaoLidas(db: Db, user: SessionUser): Promise<number> {
   const { rows } = await db.query<{ n: number }>(
-    `SELECT COALESCE(sum(c.nao_lidas), 0) AS n FROM conversas c WHERE NOT c.arquivada AND ${VISIVEL}`,
+    `SELECT COALESCE(sum(c.nao_lidas), 0) AS n FROM conversas c WHERE NOT c.arquivada AND ${GERENCIA}`,
     escopo(user)
   );
   return Number(rows[0]?.n ?? 0);
@@ -226,7 +258,7 @@ export async function marcarComoLida(db: Db, id: string): Promise<void> {
 }
 
 export async function arquivarConversa(db: Db, user: SessionUser, id: string, arquivada: boolean): Promise<void> {
-  const res = await db.query(`UPDATE conversas c SET arquivada = $3, updated_at = now() WHERE ${VISIVEL} AND c.id = $4`, [
+  const res = await db.query(`UPDATE conversas c SET arquivada = $3, updated_at = now() WHERE ${GERENCIA} AND c.id = $4`, [
     ...escopo(user),
     arquivada,
     id,

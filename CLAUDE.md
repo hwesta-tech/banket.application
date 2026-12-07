@@ -456,7 +456,7 @@ sequencial por ano, lock consultivo na geração), `titulo`, `modelo_nome`, `cor
 ### Inbox (conversas por e-mail)
 
 **`conversas`** — `canal` (`email | instagram`, migration 059). E-mail: uma por (evento, usuário dono), `evento_id`
-obrigatório (CHECK `conversas_evento_por_canal`). Instagram: uma por pessoa (`ig_contato_id` = IGSID, único por empresa),
+obrigatório (CHECK `conversas_evento_por_canal`). Instagram: uma por pessoa e conta da empresa (`ig_conta_id` = conta que recebeu, `ig_contato_id` = IGSID; migration 060),
 `evento_id` opcional (excluir o evento só solta a conversa, trigger `eventos_soltar_conversas_instagram`), `ig_username`,
 `ig_nome`, `ig_foto_url`, `ig_perfil_em`, `ig_ultima_entrada_em` (janela de resposta). Comuns: `evento_id` (CASCADE), `cliente_id`, `usuario_id` (quem enviou a
 proposta ou iniciou; owner/admin veem todas, usuário comum só as suas), `assunto`, `token` (UNIQUE: endereço de resposta
@@ -613,6 +613,7 @@ resposta, `ordem`, `nota`, `opcoes TEXT[]`, `texto`.
 | `032_busca` | tabelas do Banket Busca, extensões de geolocalização e texto, `eventos.origem` com `busca` |
 | `033_busca_cidades` | 5.571 municípios com centroide (fonte kelvins/municipios-brasileiros, dados do IBGE) |
 | `034_busca_sem_pacotes` | cadastro do perfil em 6 etapas (sem pacotes nem preço): recalcula `etapa_concluida` (6 = publicado) e `completude` com os pesos novos |
+| `060_instagram_varias_contas` | várias contas do Instagram por empresa (uma por unidade: `instagram_contas.espaco_id`), desligar sem apagar (`desconectado_em`, token NULL), matriz `instagram_acessos` (usuário × conta, `ver`/`gerenciar`; backfill: quem conectou + proprietários) e `conversas.ig_conta_id` (conversa única por empresa + conta + contato) |
 | `059_inbox_instagram` | Direct no Inbox: `conversas.canal`, `evento_id` opcional só no Instagram (CHECK), contato e janela (`ig_*`), índice único (empresa, contato), trigger que solta a conversa do Instagram ao excluir o evento; `mensagens.ig_mid`; `instagram_events.error`/`tentativas` |
 | `058_instagram_contas` | `instagram_contas` (Instagram conectado pela empresa: conta, token cifrado de 60 dias, webhook; RLS) |
 | `057_instagram_events` | `instagram_events` (eventos do webhook do Instagram guardados brutos, idempotentes; só conexão de sistema) |
@@ -852,8 +853,10 @@ sai pelo `MAIL_FROM` com Reply-To no e-mail do usuário); `In-Reply-To`/`Referen
   mensagens enviadas (status de entrega) e recebidas (texto; "Ver e-mail formatado" abre o HTML limpo num
   `<iframe sandbox>`), anexos (`/uploads/…`, sempre como download) e o form de resposta com "Inserir modelo".
 - **Permissões**: `owner`/`admin` veem e respondem todas as conversas da empresa; `usuario` só as suas (`usuario_id`).
-  Todas as consultas levam o fragmento `VISIVEL` (`isAdmin(user) OR usuario_id = user.id`, mais as conversas do Instagram
-  ainda sem dono, visíveis a todos até alguém responder); fora do escopo → UserError.
+  Todas as consultas levam o fragmento `VISIVEL` (e-mail: `isAdmin(user) OR usuario_id = user.id`; Instagram: a matriz
+  `instagram_acessos` para a conta da conversa, para todos os papéis; conta que saiu da empresa → só proprietários);
+  responder, vincular, arquivar, marcar como lida e o contador do menu usam `GERENCIA` (Instagram: nível `gerenciar`).
+  `pode_gerenciar` vem em cada conversa; sem ele a tela fica somente leitura. Fora do escopo → UserError.
 - **Recebimento** (Resend Receiving, GA; o produto "Inboxes" do Resend não é usado): o domínio `RESEND_INBOUND_DOMAIN`
   tem MX apontando para o Resend; `POST /api/webhooks/resend` verifica a assinatura Svix (`RESEND_WEBHOOK_SECRET`),
   registra o evento em `resend_events` (duplicado → 200) e processa: `email.received` → só se algum destinatário é do
@@ -1104,16 +1107,22 @@ situação. Salvar copia nome, documento, e-mail, telefone, logo e o texto do te
   do Facebook. Configurações › **Integrações** (`/configuracoes/integracoes`, owner/admin) → `GET /api/integracoes/instagram/conectar`
   (state JWT de 10 min + nonce em cookie) → `GET /api/integracoes/instagram/callback` (confere state, nonce, empresa e
   usuário da sessão; troca o code pelo token de longa duração de 60 dias, lê o perfil e inscreve a conta no webhook
-  `messages`) → `instagram_contas` (uma por empresa; `ig_user_id` único global, token cifrado). O agendador renova a cada
-  6 h os tokens que vencem em até 15 dias; vencido = "conecte de novo". Desconectar apaga a linha e cancela a inscrição.
+  `messages`) → `instagram_contas` (**várias por empresa**, uma por unidade/filial com `espaco_id` opcional;
+  `ig_user_id` único global, token cifrado; a mesma conta conectada de novo atualiza a linha). O Instagram conecta a
+  conta logada no navegador: para outra conta, é preciso entrar com ela no Instagram antes. O agendador renova a cada
+  6 h os tokens que vencem em até 15 dias; vencido = "conecte de novo". Desconectar **não apaga**: tira o token,
+  cancela a inscrição e marca `desconectado_em` (histórico e permissões ficam). **Matriz de permissões** (mesma tela,
+  "Quem vê cada conta"; `instagram_acessos`, `matrizInstagram`/`salvarMatrizInstagram`): usuário × conta com Sem
+  acesso / Ver / Gerenciar, valendo para todos os papéis (owner/admin editam e podem se dar acesso). Conta nova:
+  quem conectou e os proprietários recebem Gerenciar. O Inbox tem o filtro por conta quando o usuário vê mais de uma.
   Webhook `/api/webhooks/instagram`: grava em `instagram_events` (id = conta + tipo + mid) e, depois do 200, processa os
   novos (`processarPendentesInstagram`, `server/inbox/instagram.ts`); o que falha fica com `error`/`tentativas` e o
   agendador tenta de novo a cada 10 min (até 5 vezes). Loga uma vez por processo qual chave assinou o webhook
   (`INSTAGRAM_APP_SECRET` ou `INSTAGRAM_META_APP_SECRET`; diagnóstico temporário).
-  **Direct no Inbox** (migration 059): cada pessoa vira uma conversa `canal = 'instagram'` (perfil do contato pela Graph
+  **Direct no Inbox** (migrations 059 e 060): cada pessoa vira uma conversa `canal = 'instagram'` por conta da empresa (perfil do contato pela Graph
   API, renovado a cada 7 dias; imagens até 8 MB guardadas em `mensagens/instagram/<contato>/`, outros anexos viram um
   texto "abra no Instagram"; mensagem apagada pelo cliente some daqui também; o eco do que a empresa manda pelo app do
-  Instagram entra como saída). Sem dono até alguém responder (quem responde vira o dono). Recebida = não lidas + 1,
+  Instagram entra como saída). Quem vê e quem responde é a matriz; o primeiro a responder vira o responsável. Recebida = não lidas + 1,
   aviso `inbox` no WhatsApp e, com evento, timeline `instagram`. **Resposta** (`responderInstagram`, até 1.000
   caracteres): até 24 h da última mensagem do cliente sai normal; de 24 h a 7 dias com `MESSAGE_TAG`/`HUMAN_AGENT`
   (sempre escrita pela equipe; nada automático usa a Send API); depois disso o form fica bloqueado. **Criar pedido**

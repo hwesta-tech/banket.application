@@ -39,6 +39,8 @@ const avisoJanela =
     : janela === 'humana'
       ? `Passaram 24 h da última mensagem do cliente: a resposta sai como atendimento humano (até ${limiteJanela(JANELA_HUMANA_MS)}). Escreva você mesmo, sem texto automático.`
       : 'Já passaram 7 dias da última mensagem do cliente: o Instagram não deixa mais responder por aqui. Responda pelo app do Instagram ou aguarde o cliente escrever de novo.';
+const gerencia = c.pode_gerenciar;
+const contaDaEmpresa = [c.ig_conta_username ? `@${c.ig_conta_username}` : null, c.ig_unidade].filter(Boolean).join(' · ');
 const imagem = (tipo: string | null) => Boolean(tipo && /^image\/(jpeg|png|webp|gif)$/.test(tipo));
 
 const tamanho = (bytes: number | null) => {
@@ -77,7 +79,7 @@ const classeStatus: Record<string, string> = { entregue: 'badge-success', devolv
       <p class="conv-meta">
         {instagram && (
           <>
-            <span class="tag tag-sm tag-accent"><Icon name="brand-instagram" size={12} /> Instagram</span>
+            <span class="tag tag-sm tag-accent"><Icon name="brand-instagram" size={12} /> {contaDaEmpresa ? `Instagram ${contaDaEmpresa}` : 'Instagram'}</span>
             {c.ig_nome && c.ig_username && <><span class="sep">·</span><span>{c.ig_nome}</span></>}
             {c.ig_username && <><span class="sep">·</span><a class="link" href={`https://www.instagram.com/${c.ig_username}/`} target="_blank" rel="noopener noreferrer">Ver perfil</a></>}
           </>
@@ -100,14 +102,14 @@ const classeStatus: Record<string, string> = { entregue: 'badge-success', devolv
       </p>
       </div>
     </div>
-    <form method="post" action={`/inbox/${c.id}`} class="conv-acoes">
+    {gerencia ? <form method="post" action={`/inbox/${c.id}`} class="conv-acoes">
       <input type="hidden" name="_action" value={c.arquivada ? 'desarquivar' : 'arquivar'} />
       <input type="hidden" name="_voltar" value={voltar} />
       <Button type="submit" variant="secondary" size="sm" icon={c.arquivada ? 'history' : 'check'}>{c.arquivada ? 'Reabrir' : 'Arquivar'}</Button>
-    </form>
+    </form> : <span class="badge">Somente leitura</span>}
   </header>
 
-  {instagram && !compacto && (
+  {instagram && !compacto && gerencia && (
     c.evento_id ? (
       <div class="conv-vinculo">
         <p>Conversa ligada ao evento <a class="link" href={`/eventos/${c.evento_id}`}>{c.evento_titulo ?? 'Evento'}</a>: aparece também na aba Mensagens dele.</p>
@@ -200,6 +202,7 @@ const classeStatus: Record<string, string> = { entregue: 'badge-success', devolv
     </ol>
   )}
 
+  {gerencia ? (
   <form method="post" action={`/inbox/${c.id}`} class="resposta-form" data-resposta-form>
     <input type="hidden" name="_action" value="responder" />
     <input type="hidden" name="_voltar" value={voltar} />
@@ -224,6 +227,9 @@ const classeStatus: Record<string, string> = { entregue: 'badge-success', devolv
       <Button type="submit" variant="primary" icon="send" data-carregando="Enviando…" disabled={janela === 'fechada'}>Enviar resposta</Button>
     </div>
   </form>
+  ) : (
+    <p class="janela-instagram">Você tem acesso só para ver as conversas desta conta do Instagram. Para responder, peça o nível Gerenciar a um administrador (Configurações › Integrações).</p>
+  )}
 </section>
 
 <script>
