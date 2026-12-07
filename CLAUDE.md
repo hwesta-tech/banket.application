@@ -609,6 +609,7 @@ resposta, `ordem`, `nota`, `opcoes TEXT[]`, `texto`.
 | `032_busca` | tabelas do Banket Busca, extensões de geolocalização e texto, `eventos.origem` com `busca` |
 | `033_busca_cidades` | 5.571 municípios com centroide (fonte kelvins/municipios-brasileiros, dados do IBGE) |
 | `034_busca_sem_pacotes` | cadastro do perfil em 6 etapas (sem pacotes nem preço): recalcula `etapa_concluida` (6 = publicado) e `completude` com os pesos novos |
+| `057_instagram_events` | `instagram_events` (eventos do webhook do Instagram guardados brutos, idempotentes; só conexão de sistema) |
 | `056_busca_reivindicacao_conversao` | `busca_reivindicacoes.crm_card_id`/`crm_card_url` (card do pedido de assumir no Board de Conversão do Manager) |
 | `055_padroes_staff_completo` | `aplicar_padroes_cardapio_staff` com os 9 serviços de staff (contas novas; sem backfill) |
 | `054_busca_reivindicacao_privacidade` | `busca_reivindicacoes.privacidade_id` (pedido na Privacidade do Manager) e `privacidade_fechado_em` (desfecho informado) |
@@ -1089,6 +1090,10 @@ situação. Salvar copia nome, documento, e-mail, telefone, logo e o texto do te
 - Webhook: `GET` responde o desafio (`hub.verify_token` = `WHATSAPP_VERIFY_TOKEN`); `POST` confere
   `X-Hub-Signature-256` com `WHATSAPP_APP_SECRET`, deduplica em `whatsapp_events` e atualiza o status pelo `wamid`
   (enviada → entregue → lida; falha guarda o motivo).
+- **Instagram** (07/12/2026, em construção): `/api/webhooks/instagram` segue o mesmo padrão (`INSTAGRAM_VERIFY_TOKEN`,
+  `INSTAGRAM_APP_SECRET`) e grava cada mensagem, leitura, reação ou comentário em `instagram_events` (id = conta + tipo +
+  mid). Configuração na Meta: "API do Instagram com Login do Facebook para Empresas", token SUAT, redirecionamento
+  `https://app.banket.com.br/api/integracoes/instagram/callback` (rota ainda não existe).
 
 ### Uploads (`lib/storage.ts`, `pages/uploads/[...path].ts`)
 Disco em `{UPLOAD_DIR}/{tenantId}/{pasta}/{uuid}.{ext}` (volume Docker `/data/uploads`). Imagens PNG/JPEG/WebP/SVG até
@@ -1596,6 +1601,7 @@ recopie os valores; não crie variável de cor fora dele. No código do produto 
 | `BUSCA_RANKING_PESOS` | JSON parcial com os pesos da relevância (`distancia`, `avaliacao`, `completude`, `resposta`, `atividade`), normalizado para somar 1 |
 | `BUSCA_RANKING_REGRAS` | JSON parcial com as regras do ranking: `bonus_pago` (0,15), `vagas_destaque` (3), `relevancia_minima_destaque` (0,40), `max_pagos_seguidos` (3), `empate` (0,03) |
 | `WHATSAPP_TOKEN` / `WHATSAPP_PHONE_NUMBER_ID` / `WHATSAPP_WABA_ID` / `WHATSAPP_APP_SECRET` / `WHATSAPP_VERIFY_TOKEN` / `WHATSAPP_API_VERSION` | avisos no WhatsApp (Cloud API da Meta): token permanente de usuário do sistema (`whatsapp_business_messaging` + `whatsapp_business_management`), id do número, id da conta (templates), App Secret (assinatura do webhook `/api/webhooks/whatsapp`), token de verificação do webhook, versão da Graph API (padrão `v23.0`). Sem token/número, os avisos vão para o log |
+| `INSTAGRAM_APP_SECRET` / `INSTAGRAM_VERIFY_TOKEN` | webhook do Instagram (`/api/webhooks/instagram`, buffets que conectarem o Instagram): App Secret da app da Meta (assinatura `X-Hub-Signature-256`) e token de verificação do painel. Por enquanto só grava os eventos em `instagram_events`; o Direct no Inbox vem depois |
 | `DB_POOL_VITRINE` | conexões do pool de leitura pública da vitrine (padrão 6) |
 | `BANKET_EQUIPE_EMAILS` | e-mails da equipe Banket (vírgula) que acessam `/equipe/reivindicacoes` e recebem os pedidos de reivindicação do Busca |
 | `BANKET_SEM_AGENDADOR` | `1` desliga o agendador do processo (rebaixamento e avisos do teste continuam pela próxima página da empresa) |
