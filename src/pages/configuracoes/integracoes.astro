@@ -1,11 +1,14 @@
 ---
-// Configurações › Integrações (owner/admin, recurso configuracoes): contas do Instagram da empresa (várias, uma por
-// unidade/filial; login do Instagram, server/instagram.ts) e a matriz de permissões usuário × conta (quem vê e quem
-// gerencia o Direct de cada uma; vale para todos os papéis). Conectar leva a /api/integracoes/instagram/conectar.
+// Configurações › Integrações, aba "Contas e permissões" (owner/admin, recurso configuracoes): contas do Instagram da
+// empresa (várias, uma por unidade/filial; login do Instagram, server/instagram.ts), os recursos de cada conta (chaves
+// que viram cards na aba da conta, /configuracoes/integracoes/instagram/<id>) e a matriz de permissões usuário × conta
+// (quem vê e quem gerencia o Direct de cada uma; vale para todos os papéis). Conectar leva a
+// /api/integracoes/instagram/conectar.
 import AppLayout from '../../layouts/AppLayout.astro';
 import Button from '../../components/ui/Button.astro';
 import SectionCard from '../../components/ui/SectionCard.astro';
 import Icon from '../../components/ui/Icon.astro';
+import IntegracoesAbas from '../../components/integracoes/IntegracoesAbas.astro';
 import { handleFormPost } from '../../lib/actions';
 import { ROLE_LABELS, type Role } from '../../lib/auth';
 import { withTenant } from '../../lib/db';
@@ -13,7 +16,15 @@ import { configSubmenuDoPlano } from '../../lib/nav';
 import { podeUsarEm } from '../../lib/planos/gating';
 import { instagramConfigurado } from '../../lib/instagram';
 import { espacosParaSelecao } from '../../server/espacos';
-import { contasInstagram, definirUnidadeInstagram, desconectarInstagram, matrizInstagram, salvarMatrizInstagram } from '../../server/instagram';
+import {
+  RECURSOS_CONTA_INSTAGRAM,
+  contasInstagram,
+  definirUnidadeInstagram,
+  desconectarInstagram,
+  matrizInstagram,
+  salvarMatrizInstagram,
+  type RecursoContaInstagram,
+} from '../../server/instagram';
 
 const { tenantId } = Astro.locals.user;
 const texto = (v: unknown) => (typeof v === 'string' ? v : '');
@@ -46,8 +57,12 @@ const [contas, matriz, espacos] = await Promise.all([
 const fmt = (d: Date) => new Date(d).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
 const vencido = (c: (typeof contas)[number]) => new Date(c.token_expira_em).getTime() < Date.now();
 const rotuloConta = (c: (typeof contas)[number]) => (c.username ? `@${c.username}` : (c.nome ?? 'Conta do Instagram'));
+const recursos = Object.entries(RECURSOS_CONTA_INSTAGRAM) as [RecursoContaInstagram, (typeof RECURSOS_CONTA_INSTAGRAM)[RecursoContaInstagram]][];
+const recursoAtivo = (c: (typeof contas)[number], r: RecursoContaInstagram) =>
+  r === 'mensagens_prontas' ? c.mensagens_prontas_ativo : r === 'fluxo_proposta' ? c.fluxo_proposta_ativo : c.atendimento_automatico_ativo;
 ---
 <AppLayout title="Integrações" heading="Configurações / Integrações" submenu={configSubmenuDoPlano(temConfiguracoes)} submenuActive="integracoes">
+  <IntegracoesAbas ativa="geral" contas={contas} />
   <SectionCard title="Instagram" icon="brand-instagram" description="Mensagens do Direct no Inbox do Banket. Conecte uma conta por unidade (filial) e defina abaixo quem vê cada uma.">
     {contas.length > 0 && (
       <ul class="ig-lista">
@@ -76,13 +91,25 @@ const rotuloConta = (c: (typeof contas)[number]) => (c.username ? `@${c.username
                   <input type="hidden" name="_action" value="unidade_instagram" />
                   <input type="hidden" name="conta_id" value={conta.id} />
                   <label for={`ig-esp-${conta.id}`}>Unidade</label>
-                  <select id={`ig-esp-${conta.id}`} name="espaco_id">
+                  <select id={`ig-esp-${conta.id}`} name="espaco_id" class="control ig-select">
                     <option value="">Sem unidade</option>
                     {espacos.map((e) => <option value={e.id} selected={e.id === conta.espaco_id}>{e.nome}</option>)}
                   </select>
                   <Button type="submit" variant="secondary" size="sm">Salvar</Button>
                 </form>
               )}
+              <fieldset class="ig-recursos">
+                <legend class="eyebrow">Recursos da conta</legend>
+                {recursos.map(([chave, r]) => (
+                  <label class:list={['switch', { 'ig-recurso-breve': !r.disponivel }]}>
+                    <input type="checkbox" data-recurso-instagram={chave} data-conta={conta.id}
+                      checked={recursoAtivo(conta, chave)} disabled={!r.disponivel} />
+                    {r.rotulo}
+                    {!r.disponivel && <span class="tag tag-sm">Em breve</span>}
+                  </label>
+                ))}
+                <a class="link ig-abrir-aba" href={`/configuracoes/integracoes/instagram/${conta.id}`}>Abrir a aba da conta</a>
+              </fieldset>
             </div>
             <form method="post" class="ig-acoes">
               <input type="hidden" name="conta_id" value={conta.id} />
@@ -140,7 +167,7 @@ const rotuloConta = (c: (typeof contas)[number]) => (c.username ? `@${c.username
                     const nivel: string = matriz.acessos[c.id]?.[u.id] ?? '';
                     return (
                       <td>
-                        <select name={`acesso:${c.id}:${u.id}`} aria-label={`${u.nome} em ${rotuloConta(c)}`}>
+                        <select name={`acesso:${c.id}:${u.id}`} class="control ig-select" aria-label={`${u.nome} em ${rotuloConta(c)}`}>
                           <option value="" selected={nivel === ''}>Sem acesso</option>
                           <option value="ver" selected={nivel === 'ver'}>Ver</option>
                           <option value="gerenciar" selected={nivel === 'gerenciar'}>Gerenciar</option>
@@ -160,6 +187,32 @@ const rotuloConta = (c: (typeof contas)[number]) => (c.username ? `@${c.username
     </SectionCard>
   )}
 </AppLayout>
+
+<script>
+  import { toast } from '../../lib/ui';
+
+  // Recursos da conta: salvam na hora (owner/admin); a aba da conta mostra um card por recurso ligado
+  document.querySelectorAll<HTMLInputElement>('[data-recurso-instagram]').forEach((input) => {
+    input.addEventListener('change', async () => {
+      input.disabled = true;
+      try {
+        const res = await fetch('/api/integracoes/instagram/recursos', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ contaId: input.dataset.conta, recurso: input.dataset.recursoInstagram, ativo: input.checked }),
+        });
+        const corpo = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(corpo.error ?? 'Não foi possível salvar.');
+        toast(input.checked ? 'Recurso ligado. Configure na aba da conta.' : 'Recurso desligado.', 'success');
+      } catch (err) {
+        input.checked = !input.checked;
+        toast(err instanceof Error ? err.message : 'Não foi possível salvar.', 'error');
+      } finally {
+        input.disabled = false;
+      }
+    });
+  });
+</script>
 
 <style>
   .ig-lista {
@@ -221,8 +274,35 @@ const rotuloConta = (c: (typeof contas)[number]) => (c.username ? `@${c.username
     font-size: var(--fs-13);
     color: var(--text-secondary);
   }
-  .ig-unidade-form select {
+  .ig-select {
+    width: auto;
+    min-width: 160px;
     max-width: 260px;
+    min-height: var(--control-h-sm);
+    font-size: var(--fs-13);
+  }
+  .ig-recursos {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-5);
+    margin: var(--space-3) 0 0;
+    padding: var(--space-3) 0 0;
+    border: 0;
+    border-top: 1px dashed var(--border-subtle);
+  }
+  .ig-recursos legend {
+    float: left;
+    width: 100%;
+    margin-bottom: var(--space-1);
+    color: var(--text-muted);
+  }
+  .ig-recurso-breve {
+    color: var(--text-muted);
+    cursor: default;
+  }
+  .ig-abrir-aba {
+    font-size: var(--fs-13);
   }
   .ig-acoes {
     display: flex;
@@ -280,9 +360,7 @@ const rotuloConta = (c: (typeof contas)[number]) => (c.username ? `@${c.username
     color: var(--text-secondary);
     font-weight: var(--fw-regular);
   }
-  .ig-matriz select {
-    min-width: 140px;
-  }
+
   .ig-matriz-acoes {
     display: flex;
     justify-content: flex-end;

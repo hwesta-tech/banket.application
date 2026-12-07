@@ -1,0 +1,100 @@
+---
+// Abas de Configurações › Integrações: "Contas e permissões" (sempre) e uma aba por conta do Instagram da empresa,
+// na ordem da conexão. Mesmo desenho das abas do orçamento (sublinhado terracota na ativa).
+import Icon from '../ui/Icon.astro';
+
+interface Props {
+  /** 'geral' ou o id da conta (instagram_contas.id) */
+  ativa: string;
+  contas: { id: string; username: string | null; nome: string | null; espaco_nome: string | null; desconectado_em: Date | null }[];
+}
+
+const { ativa, contas } = Astro.props;
+const abas = [
+  { id: 'geral', label: 'Contas e permissões', href: '/configuracoes/integracoes', icone: null as string | null, apagada: false },
+  ...contas.map((c) => ({
+    id: c.id,
+    label: [c.username ? `@${c.username}` : (c.nome ?? 'Instagram'), c.espaco_nome].filter(Boolean).join(' · '),
+    href: `/configuracoes/integracoes/instagram/${c.id}`,
+    icone: 'brand-instagram',
+    apagada: Boolean(c.desconectado_em),
+  })),
+];
+---
+
+<nav class="int-abas" aria-label="Integrações">
+  {abas.map((a) => (
+    <a href={a.href} class:list={{ ativa: a.id === ativa, apagada: a.apagada }} aria-current={a.id === ativa ? 'page' : undefined}
+      title={a.apagada ? 'Conta desconectada' : undefined}>
+      {a.icone && <Icon name={a.icone} size={16} />}
+      {a.label}
+    </a>
+  ))}
+</nav>
+
+<style>
+  .int-abas {
+    display: flex;
+    align-items: stretch;
+    gap: var(--space-7);
+    margin-bottom: var(--space-5);
+    border-bottom: 1px solid var(--border-default);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .int-abas::-webkit-scrollbar {
+    display: none;
+  }
+
+  .int-abas a {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    height: 44px;
+    font-size: var(--fs-14);
+    font-weight: var(--fw-regular);
+    color: var(--text-secondary);
+    white-space: nowrap;
+    text-decoration: none;
+    transition: color var(--dur-fast) var(--ease-out);
+  }
+
+  .int-abas a.apagada {
+    color: var(--text-muted);
+  }
+
+  .int-abas a::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    border-radius: 2px 2px 0 0;
+    background: transparent;
+    transition: background-color var(--dur-base) var(--ease-out);
+  }
+
+  .int-abas a:hover {
+    color: var(--text-strong);
+  }
+
+  .int-abas a.ativa {
+    color: var(--terracotta-700);
+    font-weight: var(--fw-medium);
+  }
+
+  .int-abas a.ativa::after {
+    background: var(--terracotta-500);
+  }
+
+  @media (max-width: 768px) {
+    .int-abas {
+      gap: var(--space-5);
+      margin-bottom: var(--space-4);
+      -webkit-overflow-scrolling: touch;
+    }
+  }
+</style>

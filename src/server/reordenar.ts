@@ -10,6 +10,7 @@ const TABELAS = {
   blocos: 'orcamento_blocos_info',
   status: 'status_orcamento',
   perguntas: 'pesquisa_perguntas',
+  mensagens_prontas: 'instagram_mensagens_prontas',
 } as const;
 
 export type RecursoOrdenavel = keyof typeof TABELAS;

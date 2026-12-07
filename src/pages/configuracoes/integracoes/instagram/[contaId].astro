@@ -1,0 +1,114 @@
+---
+// Configurações › Integrações › aba de uma conta do Instagram (owner/admin): um card por recurso ligado na aba
+// "Contas e permissões" — hoje Mensagens pré-definidas; Fluxo de geração de proposta e Atendimento automático entram
+// nas próximas entregas. Conta desconectada continua com a aba (as mensagens ficam guardadas).
+import AppLayout from '../../../../layouts/AppLayout.astro';
+import SectionCard from '../../../../components/ui/SectionCard.astro';
+import EstadoVazio from '../../../../components/ui/EstadoVazio.astro';
+import Icon from '../../../../components/ui/Icon.astro';
+import IntegracoesAbas from '../../../../components/integracoes/IntegracoesAbas.astro';
+import MensagensProntasLista from '../../../../components/instagram/MensagensProntasLista.astro';
+import MensagensProntasDrawer from '../../../../components/instagram/MensagensProntasDrawer.astro';
+import { handleFormPost } from '../../../../lib/actions';
+import { withTenant } from '../../../../lib/db';
+import { configSubmenuDoPlano } from '../../../../lib/nav';
+import { podeUsarEm } from '../../../../lib/planos/gating';
+import { contasInstagram } from '../../../../server/instagram';
+import { acaoMensagemPronta, listarMensagensProntas } from '../../../../server/inbox/mensagensProntas';
+
+const user = Astro.locals.user;
+const contaId = Astro.params.contaId ?? '';
+const contas = await contasInstagram(user.tenantId);
+const conta = contas.find((c) => c.id === contaId);
+if (!conta) return Astro.redirect('/configuracoes/integracoes');
+
+if (Astro.request.method === 'POST') {
+  return handleFormPost(Astro, async (data) => {
+    if (!conta.mensagens_prontas_ativo) return 'Ligue "Mensagens pré-definidas" na aba Contas e permissões.';
+    return withTenant(user.tenantId, (db) => acaoMensagemPronta(db, user, conta.id, data));
+  });
+}
+
+const mensagens = conta.mensagens_prontas_ativo ? await withTenant(user.tenantId, (db) => listarMensagensProntas(db, conta.id)) : [];
+const temConfiguracoes = podeUsarEm(Astro.locals.plano, 'configuracoes');
+const rotulo = conta.username ? `@${conta.username}` : (conta.nome ?? 'Conta do Instagram');
+const nenhumRecurso = !conta.mensagens_prontas_ativo && !conta.fluxo_proposta_ativo && !conta.atendimento_automatico_ativo;
+---
+
+<AppLayout title={`${rotulo} · Integrações`} heading="Configurações / Integrações" submenu={configSubmenuDoPlano(temConfiguracoes)} submenuActive="integracoes">
+  <IntegracoesAbas ativa={conta.id} contas={contas} />
+
+  <div class="conta-resumo">
+    {conta.foto_url ? <img class="conta-foto" src={conta.foto_url} alt="" width="40" height="40" referrerpolicy="no-referrer" /> : <span class="conta-foto conta-foto-vazia"><Icon name="brand-instagram" size={20} /></span>}
+    <div>
+      <strong>{rotulo}</strong>
+      <span class="conta-meta">
+        {conta.espaco_nome ? `Unidade ${conta.espaco_nome}` : 'Sem unidade'}
+        {' · '}
+        {conta.desconectado_em ? <span class="badge">Desconectada</span> : <span class="badge badge-success">Conectada</span>}
+      </span>
+    </div>
+  </div>
+
+  {nenhumRecurso ? (
+    <EstadoVazio icon="adjustments-horizontal" titulo="Nenhum recurso ligado nesta conta"
+      texto="Ligue os recursos no card da conta, na aba Contas e permissões: cada recurso ligado aparece aqui para configurar.">
+      <a class="btn btn-secondary btn-md" href="/configuracoes/integracoes">Ir para Contas e permissões</a>
+    </EstadoVazio>
+  ) : (
+    <div class="conta-cards">
+      {conta.mensagens_prontas_ativo && (
+        <SectionCard title="Mensagens pré-definidas" icon="message-plus" description="Aparecem em “Inserir mensagem pronta” na resposta das conversas desta conta no Inbox. Quem tem Gerenciar nesta conta também pode editá-las pelo Inbox.">
+          <MensagensProntasLista contaId={conta.id} mensagens={mensagens} />
+        </SectionCard>
+      )}
+    </div>
+  )}
+
+  {conta.mensagens_prontas_ativo && <MensagensProntasDrawer slot="overlays" />}
+</AppLayout>
+
+<style>
+  .conta-resumo {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    margin-bottom: var(--space-5);
+  }
+
+  .conta-resumo strong {
+    display: block;
+    color: var(--text-strong);
+    font-weight: var(--fw-medium);
+  }
+
+  .conta-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    color: var(--text-secondary);
+    font-size: var(--fs-13);
+  }
+
+  .conta-foto {
+    width: 40px;
+    height: 40px;
+    border-radius: var(--radius-full);
+    object-fit: cover;
+    flex: none;
+  }
+
+  .conta-foto-vazia {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg-accent-subtle);
+    color: var(--terracotta-600);
+  }
+
+  .conta-cards {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
+  }
+</style>

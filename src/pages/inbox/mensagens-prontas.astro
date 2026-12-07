@@ -1,0 +1,50 @@
+---
+// Inbox › Mensagens prontas: edição das mensagens pré-definidas das contas do Instagram em que o usuário tem
+// "Gerenciar" (proprietário/admin: todas). É o caminho de quem não entra em Configurações (gerente de filial).
+// Só contas com o recurso "Mensagens pré-definidas" ligado.
+import AppLayout from '../../layouts/AppLayout.astro';
+import EstadoVazio from '../../components/ui/EstadoVazio.astro';
+import MensagensProntasLista from '../../components/instagram/MensagensProntasLista.astro';
+import MensagensProntasDrawer from '../../components/instagram/MensagensProntasDrawer.astro';
+import { handleFormPost } from '../../lib/actions';
+import { withTenant } from '../../lib/db';
+import { acaoMensagemPronta, contasComMensagensEditaveis, listarMensagensProntas } from '../../server/inbox/mensagensProntas';
+
+const user = Astro.locals.user;
+const contas = await withTenant(user.tenantId, (db) => contasComMensagensEditaveis(db, user));
+const pedida = Astro.url.searchParams.get('conta');
+const conta = contas.find((c) => c.id === pedida) ?? contas[0] ?? null;
+
+if (Astro.request.method === 'POST') {
+  return handleFormPost(Astro, async (data) => {
+    if (!conta) return 'Nenhuma conta disponível.';
+    return withTenant(user.tenantId, (db) => acaoMensagemPronta(db, user, conta.id, data));
+  });
+}
+
+const mensagens = conta ? await withTenant(user.tenantId, (db) => listarMensagensProntas(db, conta.id)) : [];
+const rotulo = (c: (typeof contas)[number]) => [c.username ? `@${c.username}` : 'Instagram', c.espaco_nome].filter(Boolean).join(' · ');
+---
+
+<AppLayout title="Mensagens prontas" heading="Inbox / Mensagens prontas" voltar={{ href: '/inbox?filtro=instagram', label: 'Inbox' }}>
+  {!conta ? (
+    <EstadoVazio icon="message-plus" titulo="Nenhuma conta com mensagens prontas"
+      texto="As mensagens prontas aparecem aqui para as contas do Instagram em que você tem acesso de Gerenciar e que estão com o recurso ligado (Configurações › Integrações)." />
+  ) : (
+    <>
+      {contas.length > 1 && (
+        <nav class="segmented mp-contas" aria-label="Conta do Instagram">
+          {contas.map((c) => <a href={`?conta=${c.id}`} class:list={{ active: c.id === conta.id }}>{rotulo(c)}</a>)}
+        </nav>
+      )}
+      <MensagensProntasLista contaId={conta.id} mensagens={mensagens} />
+    </>
+  )}
+  {conta && <MensagensProntasDrawer slot="overlays" />}
+</AppLayout>
+
+<style>
+  .mp-contas {
+    margin-bottom: var(--space-5);
+  }
+</style>

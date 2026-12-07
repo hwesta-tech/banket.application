@@ -7,6 +7,7 @@ import { setFlash } from '../../lib/flash';
 import { UserError, userMessage } from '../../lib/forms';
 import { arquivarConversa, carregarConversa, marcarComoLida, modelosParaEvento, responder, respostaSchema } from '../../server/conversas';
 import { eventosParaVincular, vincularEvento } from '../../server/inbox/instagram';
+import { mensagensProntasDaConversa, podeEditarMensagens } from '../../server/inbox/mensagensProntas';
 
 const user = Astro.locals.user;
 const id = Astro.params.id!;
@@ -36,11 +37,24 @@ if (Astro.request.method === 'POST') {
   });
 }
 
+/** Mensagens prontas da conta da conversa e o link para editá-las (só com o recurso ligado e quem gerencia). */
+async function prontasDaConversa(db: Parameters<typeof mensagensProntasDaConversa>[0], c: Awaited<ReturnType<typeof carregarConversa>>) {
+  if (c.canal !== 'instagram' || !c.pode_gerenciar || !c.ig_conta_id) return { prontas: [], editarProntas: null };
+  const { rows } = await db.query<{ id: string }>('SELECT id FROM instagram_contas WHERE ig_user_id = $1 AND mensagens_prontas_ativo', [c.ig_conta_id]);
+  if (!rows[0]) return { prontas: [], editarProntas: null };
+  return {
+    prontas: await mensagensProntasDaConversa(db, c),
+    editarProntas: (await podeEditarMensagens(db, user, rows[0].id)) ? `/inbox/mensagens-prontas?conta=${rows[0].id}` : null,
+  };
+}
+
 let conversa;
 let modelos;
 let eventos: { id: string; rotulo: string }[] = [];
+let prontas: { id: string; titulo: string; texto: string }[] = [];
+let editarProntas: string | null = null;
 try {
-  ({ conversa, modelos, eventos } = await withTenant(user.tenantId, async (db) => {
+  ({ conversa, modelos, eventos, prontas, editarProntas } = await withTenant(user.tenantId, async (db) => {
     const conversa = await carregarConversa(db, user, id);
     if (conversa.nao_lidas > 0 && conversa.pode_gerenciar) await marcarComoLida(db, id);
     const instagram = conversa.canal === 'instagram';
@@ -48,6 +62,7 @@ try {
       conversa,
       modelos: !instagram && conversa.evento_id ? await modelosParaEvento(db, conversa.evento_id) : [],
       eventos: instagram && !conversa.evento_id && conversa.pode_gerenciar ? await eventosParaVincular(db) : [],
+      ...(await prontasDaConversa(db, conversa)),
     };
   }));
 } catch (err) {
@@ -59,7 +74,7 @@ try {
 
 <AppLayout title={conversa.assunto} heading={conversa.assunto} voltar={{ href: '/inbox', label: 'Inbox' }}>
   <div class="inbox-detalhe">
-    <Conversa conversa={conversa} modelos={modelos} voltar={propria} tenantId={user.tenantId} eventos={eventos} />
+    <Conversa conversa={conversa} modelos={modelos} voltar={propria} tenantId={user.tenantId} eventos={eventos} prontas={prontas} editarProntas={editarProntas} />
   </div>
 </AppLayout>
 

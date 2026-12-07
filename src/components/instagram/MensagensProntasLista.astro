@@ -1,0 +1,77 @@
+---
+// Lista das mensagens pré-definidas de uma conta do Instagram (arrastar para reordenar; Editar abre o drawer
+// MensagensProntasDrawer, que a página coloca no slot "overlays").
+import Button from '../ui/Button.astro';
+import Table from '../ui/Table.astro';
+import EstadoVazio from '../ui/EstadoVazio.astro';
+import { html } from '../../lib/html';
+import type { MensagemPronta } from '../../server/inbox/mensagensProntas';
+
+interface Props {
+  contaId: string;
+  mensagens: MensagemPronta[];
+}
+
+const { contaId, mensagens } = Astro.props;
+const linhas = mensagens.map((m) => ({
+  _id: m.id,
+  _nome: m.titulo,
+  titulo: html`<span class="mp-titulo">${m.titulo}</span>${!m.ativo ? html` <span class="badge">Inativa</span>` : ''}<span class="mp-trecho">${m.texto.length > 140 ? `${m.texto.slice(0, 140)}…` : m.texto}</span>`,
+  acoes: html`<button type="button" class="row-action" data-drawer-open="drawer-mensagem-pronta" data-values="${JSON.stringify({ id: m.id, titulo: m.titulo, texto: m.texto, ativo: m.ativo })}">Editar</button>`,
+}));
+---
+
+<div class="mp-topo">
+  <p class="mp-intro">Textos prontos que a equipe insere na resposta do Direct, no Inbox. Use <code>{'{nome_cliente}'}</code>, <code>{'{empresa}'}</code> e <code>{'{unidade}'}</code>: o Banket troca pelos dados da conversa.</p>
+  <Button icon="circle-plus" variant="secondary" size="sm" data-drawer-open="drawer-mensagem-pronta" data-values={JSON.stringify({ ativo: true })}>Nova mensagem</Button>
+</div>
+<Table
+  columns={[
+    { key: 'titulo', label: 'Mensagem' },
+    { key: 'acoes', label: 'Ações', align: 'right' as const },
+  ]}
+  data={linhas}
+  reordenar={`/api/integracoes/instagram/mensagens/ordem?conta=${contaId}`}
+>
+  <EstadoVazio slot="empty" icon="message-plus" titulo="Nenhuma mensagem pronta" texto="Crie as respostas que a equipe usa com frequência: boas-vindas, pedido de dados para o orçamento, endereço, horários." />
+</Table>
+
+<style>
+  .mp-topo {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-3) var(--space-6);
+    margin-bottom: var(--space-4);
+  }
+
+  .mp-intro {
+    max-width: 640px;
+    margin: 0;
+    color: var(--text-secondary);
+  }
+
+  .mp-topo :global(.btn) {
+    flex: none;
+  }
+
+  :global(.mp-titulo) {
+    color: var(--text-strong);
+    font-weight: var(--fw-medium);
+  }
+
+  :global(.mp-trecho) {
+    display: block;
+    margin-top: var(--space-1);
+    color: var(--text-secondary);
+    font-size: var(--fs-13);
+    white-space: pre-line;
+  }
+
+  @media (max-width: 768px) {
+    .mp-topo {
+      flex-direction: column;
+      align-items: stretch;
+    }
+  }
+</style>

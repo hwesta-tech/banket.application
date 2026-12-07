@@ -28,6 +28,9 @@ export interface ContaInstagram {
   conectado_em: Date;
   desconectado_em: Date | null;
   conectado_por_nome: string | null;
+  mensagens_prontas_ativo: boolean;
+  fluxo_proposta_ativo: boolean;
+  atendimento_automatico_ativo: boolean;
 }
 
 /** Contas da empresa (conectadas e desligadas), na ordem da conexão. */
@@ -35,7 +38,8 @@ export async function contasInstagram(tenantId: string): Promise<ContaInstagram[
   return withTenant(tenantId, async (db) => {
     const { rows } = await db.query<ContaInstagram>(
       `SELECT c.id, c.ig_user_id, c.espaco_id, e.nome AS espaco_nome, c.username, c.nome, c.foto_url, c.token_expira_em,
-              c.webhook_ativo, c.ultimo_erro, c.conectado_em, c.desconectado_em, u.nome AS conectado_por_nome
+              c.webhook_ativo, c.ultimo_erro, c.conectado_em, c.desconectado_em, u.nome AS conectado_por_nome,
+              c.mensagens_prontas_ativo, c.fluxo_proposta_ativo, c.atendimento_automatico_ativo
          FROM instagram_contas c LEFT JOIN usuarios u ON u.id = c.conectado_por LEFT JOIN espacos e ON e.id = c.espaco_id
         ORDER BY c.conectado_em, c.id`
     );
@@ -229,5 +233,26 @@ export async function salvarMatrizInstagram(tenantId: string, dados: Record<stri
       alteradas += r.rowCount ?? 0;
     }
     return alteradas;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Recursos por conta (chaves do card da conta; cada uma ligada vira um card na aba da conta)
+// ---------------------------------------------------------------------------
+export const RECURSOS_CONTA_INSTAGRAM = {
+  mensagens_prontas: { coluna: 'mensagens_prontas_ativo', rotulo: 'Mensagens pré-definidas', disponivel: true },
+  fluxo_proposta: { coluna: 'fluxo_proposta_ativo', rotulo: 'Fluxo de geração de proposta', disponivel: false },
+  atendimento_automatico: { coluna: 'atendimento_automatico_ativo', rotulo: 'Atendimento automático', disponivel: false },
+} as const;
+export type RecursoContaInstagram = keyof typeof RECURSOS_CONTA_INSTAGRAM;
+
+/** Liga/desliga um recurso da conta (owner/admin; a rota confere o papel). */
+export async function alternarRecursoInstagram(tenantId: string, contaId: string, recurso: RecursoContaInstagram, ativo: boolean): Promise<void> {
+  const r = RECURSOS_CONTA_INSTAGRAM[recurso];
+  if (!r) throw new UserError('Recurso desconhecido.');
+  if (!r.disponivel && ativo) throw new UserError(`${r.rotulo} ainda não está disponível.`);
+  await withTenant(tenantId, async (db) => {
+    const res = await db.query(`UPDATE instagram_contas SET ${r.coluna} = $2, updated_at = now() WHERE id = $1`, [contaId, ativo]);
+    if (!res.rowCount) throw new UserError('Conta não encontrada.');
   });
 }

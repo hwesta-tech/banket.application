@@ -1,0 +1,30 @@
+---
+// Drawer de criar/editar uma mensagem pré-definida do Instagram (posta na própria página: _action save/delete).
+import Drawer from '../ui/Drawer.astro';
+import { LIMITE_TEXTO_INSTAGRAM } from '../../lib/instagram';
+import { VARIAVEIS_MENSAGEM_PRONTA } from '../../server/inbox/mensagensProntas';
+---
+
+<Drawer id="drawer-mensagem-pronta" formId="form-mensagem-pronta" title="Nova mensagem pronta" editTitle="Editar mensagem pronta" width="md"
+  deleteConfirm="Excluir esta mensagem pronta?">
+  <form id="form-mensagem-pronta" method="post" class="form-grid">
+    <input type="hidden" name="id" />
+    <div class="field span-2">
+      <label for="mp-titulo">Título<span class="obrigatorio">*</span></label>
+      <input id="mp-titulo" name="titulo" required maxlength="80" placeholder="Ex.: Boas-vindas" />
+      <span class="field-hint">Só a equipe vê: é o nome na lista "Inserir mensagem pronta".</span>
+    </div>
+    <div class="field span-2">
+      <label for="mp-texto">Mensagem<span class="obrigatorio">*</span></label>
+      <textarea id="mp-texto" name="texto" rows="8" required maxlength={LIMITE_TEXTO_INSTAGRAM}
+        placeholder="Olá, {nome_cliente}! Obrigado pelo contato com a {empresa}."></textarea>
+      <span class="field-hint">
+        Até {LIMITE_TEXTO_INSTAGRAM.toLocaleString('pt-BR')} caracteres (limite do Instagram). Variáveis:
+        {Object.entries(VARIAVEIS_MENSAGEM_PRONTA).map(([k, v], i) => <>{i > 0 && ', '}<code title={v}>{`{${k}}`}</code></>)}
+      </span>
+    </div>
+    <div class="field span-2">
+      <label class="switch"><input type="checkbox" name="ativo" />Mensagem ativa</label>
+    </div>
+  </form>
+</Drawer>

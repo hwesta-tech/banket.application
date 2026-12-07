@@ -613,6 +613,7 @@ resposta, `ordem`, `nota`, `opcoes TEXT[]`, `texto`.
 | `032_busca` | tabelas do Banket Busca, extensões de geolocalização e texto, `eventos.origem` com `busca` |
 | `033_busca_cidades` | 5.571 municípios com centroide (fonte kelvins/municipios-brasileiros, dados do IBGE) |
 | `034_busca_sem_pacotes` | cadastro do perfil em 6 etapas (sem pacotes nem preço): recalcula `etapa_concluida` (6 = publicado) e `completude` com os pesos novos |
+| `061_instagram_recursos_mensagens` | recursos por conta do Instagram (`mensagens_prontas_ativo`, `fluxo_proposta_ativo`, `atendimento_automatico_ativo`) e `instagram_mensagens_prontas` (título, texto ≤ 1.000, ordem, ativa; RLS) |
 | `060_instagram_varias_contas` | várias contas do Instagram por empresa (uma por unidade: `instagram_contas.espaco_id`), desligar sem apagar (`desconectado_em`, token NULL), matriz `instagram_acessos` (usuário × conta, `ver`/`gerenciar`; backfill: quem conectou + proprietários) e `conversas.ig_conta_id` (conversa única por empresa + conta + contato) |
 | `059_inbox_instagram` | Direct no Inbox: `conversas.canal`, `evento_id` opcional só no Instagram (CHECK), contato e janela (`ig_*`), índice único (empresa, contato), trigger que solta a conversa do Instagram ao excluir o evento; `mensagens.ig_mid`; `instagram_events.error`/`tentativas` |
 | `058_instagram_contas` | `instagram_contas` (Instagram conectado pela empresa: conta, token cifrado de 60 dias, webhook; RLS) |
@@ -1115,6 +1116,16 @@ situação. Salvar copia nome, documento, e-mail, telefone, logo e o texto do te
   "Quem vê cada conta"; `instagram_acessos`, `matrizInstagram`/`salvarMatrizInstagram`): usuário × conta com Sem
   acesso / Ver / Gerenciar, valendo para todos os papéis (owner/admin editam e podem se dar acesso). Conta nova:
   quem conectou e os proprietários recebem Gerenciar. O Inbox tem o filtro por conta quando o usuário vê mais de uma.
+  **Abas** (`components/integracoes/IntegracoesAbas.astro`): "Contas e permissões" (`/configuracoes/integracoes`, sempre)
+  e uma por conta (`/configuracoes/integracoes/instagram/<id>`, "@conta · Unidade"; conta desconectada continua com a
+  aba). O card de cada conta tem as chaves **Recursos da conta** (`RECURSOS_CONTA_INSTAGRAM`, salvam na hora por
+  `POST /api/integracoes/instagram/recursos`, só owner/admin): Mensagens pré-definidas, Fluxo de geração de proposta e
+  Atendimento automático (os dois últimos aparecem como "Em breve" até as próximas entregas). Cada recurso ligado vira
+  um card na aba da conta. **Mensagens pré-definidas** (`server/inbox/mensagensProntas.ts`,
+  `components/instagram/MensagensProntas{Lista,Drawer}.astro`): título, texto até 1.000 caracteres com `{nome_cliente}`,
+  `{empresa}` e `{unidade}`, ativa, ordem por arrastar (`PATCH /api/integracoes/instagram/mensagens/ordem?conta=`).
+  Editam owner/admin (aba da conta) e quem tem Gerenciar na conta (`/inbox/mensagens-prontas`, botão "Mensagens prontas"
+  no Inbox). Na resposta do Direct, "Inserir mensagem pronta" acrescenta o texto com as variáveis aplicadas.
   Webhook `/api/webhooks/instagram`: grava em `instagram_events` (id = conta + tipo + mid) e, depois do 200, processa os
   novos (`processarPendentesInstagram`, `server/inbox/instagram.ts`); o que falha fica com `error`/`tentativas` e o
   agendador tenta de novo a cada 10 min (até 5 vezes). Loga uma vez por processo qual chave assinou o webhook

@@ -357,3 +357,9 @@
   color: var(--text-muted);
   font-weight: var(--fw-regular);
 }
+
+.resposta-link {
+  display: inline-block;
+  margin-top: var(--space-1);
+  font-size: var(--fs-13);
+}

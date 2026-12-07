@@ -9,6 +9,7 @@ import { isAdmin } from '../../lib/auth';
 import { dataHora } from '../../lib/datas';
 import { html, raw } from '../../lib/html';
 import { svgIcone } from '../../lib/icones';
+import { contasComMensagensEditaveis } from '../../server/inbox/mensagensProntas';
 import { estaFiltrando, pageInfo, pageParams, searchTerm, withQuery } from '../../lib/pagination';
 import { contasInstagramDoUsuario, dominioRespostas, listarConversas, listarUsuariosComConversas } from '../../server/conversas';
 import '../../styles/inbox.css';
@@ -22,7 +23,7 @@ const arquivadas = url.searchParams.get('arquivadas') === '1';
 const page = pageParams(url);
 
 const igConta = url.searchParams.get('ig') || null;
-const { rows: conversas, total, usuarios, contasIg } = await withTenant(user.tenantId, async (db) => ({
+const { rows: conversas, total, usuarios, contasIg, editaProntas } = await withTenant(user.tenantId, async (db) => ({
   ...(await listarConversas(
     db,
     user,
@@ -31,6 +32,7 @@ const { rows: conversas, total, usuarios, contasIg } = await withTenant(user.ten
   )),
   usuarios: admin ? await listarUsuariosComConversas(db) : [],
   contasIg: await contasInstagramDoUsuario(db, user),
+  editaProntas: (await contasComMensagensEditaveis(db, user)).length > 0,
 }));
 
 const tableData = conversas.map((c) => ({
@@ -64,6 +66,7 @@ const semDominio = !dominioRespostas();
     filter={admin && usuarios.length ? { name: 'usuario', placeholder: 'Todos os responsáveis', options: usuarios.map((u) => ({ value: u.id, label: u.nome })) } : undefined}
     filters={contasIg.length > 1 ? [{ name: 'ig', placeholder: 'Todas as contas do Instagram', options: contasIg.map((c) => ({ value: c.ig_user_id, label: c.rotulo })) }] : []}
   >
+    {editaProntas && <a class="btn btn-secondary btn-md" href="/inbox/mensagens-prontas">Mensagens prontas</a>}
     <a class="btn btn-secondary btn-md" href={withQuery(url, { arquivadas: arquivadas ? null : '1', page: null })}>
       {arquivadas ? 'Ver ativas' : 'Ver arquivadas'}
     </a>

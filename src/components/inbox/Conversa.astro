@@ -26,9 +26,13 @@ interface Props {
   compacto?: boolean;
   /** Instagram sem evento: opções do "Vincular a um evento" */
   eventos?: { id: string; rotulo: string }[];
+  /** Instagram: mensagens pré-definidas da conta, já com as variáveis aplicadas */
+  prontas?: { id: string; titulo: string; texto: string }[];
+  /** Instagram: link para editar as mensagens prontas da conta (quem pode editar) */
+  editarProntas?: string | null;
 }
 
-const { conversa: c, modelos, voltar, tenantId, compacto = false, eventos = [] } = Astro.props;
+const { conversa: c, modelos, voltar, tenantId, compacto = false, eventos = [], prontas = [], editarProntas = null } = Astro.props;
 const instagram = c.canal === 'instagram';
 const nomeContato = c.ig_username ? `@${c.ig_username}` : (c.ig_nome ?? 'Contato do Instagram');
 const janela = instagram ? janelaInstagram(c.ig_ultima_entrada_em) : null;
@@ -128,7 +132,7 @@ const classeStatus: Record<string, string> = { entregue: 'badge-success', devolv
             <input type="hidden" name="_action" value="vincular" />
             <input type="hidden" name="_voltar" value={voltar} />
             <label class="sr-only" for={`vc-evento-${c.id}`}>Evento</label>
-            <select id={`vc-evento-${c.id}`} name="evento_id" required>
+            <select id={`vc-evento-${c.id}`} name="evento_id" class="control" required>
               <option value="">Vincular a um evento…</option>
               {eventos.map((e) => <option value={e.id}>{e.rotulo}</option>)}
             </select>
@@ -213,6 +217,20 @@ const classeStatus: Record<string, string> = { entregue: 'badge-success', devolv
         <textarea id={`rs-texto-${c.id}`} name="texto" rows="5" required maxlength={instagram ? LIMITE_TEXTO_INSTAGRAM : 10000}
           disabled={janela === 'fechada'} placeholder={instagram ? 'Escreva a resposta (até 1.000 caracteres).' : 'Escreva a resposta ao cliente.'}></textarea>
       </div>
+      {instagram && (prontas.length > 0 || editarProntas) && (
+        <div class="field">
+          <label for={`rs-pronta-${c.id}`}>Inserir mensagem pronta</label>
+          {prontas.length > 0 ? (
+            <select id={`rs-pronta-${c.id}`} data-prontas={JSON.stringify(prontas.map((m) => ({ id: m.id, corpo: m.texto })))} disabled={janela === 'fechada'}>
+              <option value="">Escolher…</option>
+              {prontas.map((m) => <option value={m.id}>{m.titulo}</option>)}
+            </select>
+          ) : (
+            <span class="field-hint">Nenhuma mensagem pronta ativa nesta conta.</span>
+          )}
+          {editarProntas && <a class="link resposta-link" href={editarProntas}>Gerenciar mensagens prontas</a>}
+        </div>
+      )}
       {modelos.length > 0 && !instagram && (
         <div class="field">
           <label for={`rs-modelo-${c.id}`}>Inserir modelo</label>
@@ -233,18 +251,33 @@ const classeStatus: Record<string, string> = { entregue: 'badge-success', devolv
 </section>
 
 <script>
-  // "Inserir modelo" coloca o texto do modelo (variáveis já aplicadas) na resposta
+  // "Inserir modelo" (e-mail) e "Inserir mensagem pronta" (Instagram) colocam o texto, com as variáveis já aplicadas,
+  // na resposta. A mensagem pronta entra no lugar do texto vazio ou depois do que já foi escrito.
   document.querySelectorAll<HTMLFormElement>('[data-resposta-form]').forEach((form) => {
-    const select = form.querySelector<HTMLSelectElement>('[name="modelo_id"]');
     const texto = form.querySelector<HTMLTextAreaElement>('[name="texto"]')!;
-    if (!select) return;
-    const modelos = JSON.parse(select.dataset.modelos ?? '[]') as { id: string; corpo: string }[];
-    select.addEventListener('change', () => {
-      const m = modelos.find((x) => x.id === select.value);
-      if (!m) return;
-      texto.value = m.corpo;
-      texto.dispatchEvent(new Event('input', { bubbles: true }));
-      texto.focus();
-    });
+    const modelo = form.querySelector<HTMLSelectElement>('[name="modelo_id"]');
+    if (modelo) {
+      const modelos = JSON.parse(modelo.dataset.modelos ?? '[]') as { id: string; corpo: string }[];
+      modelo.addEventListener('change', () => {
+        const m = modelos.find((x) => x.id === modelo.value);
+        if (!m) return;
+        texto.value = m.corpo;
+        texto.dispatchEvent(new Event('input', { bubbles: true }));
+        texto.focus();
+      });
+    }
+    const pronta = form.querySelector<HTMLSelectElement>('[data-prontas]');
+    if (pronta) {
+      const prontas = JSON.parse(pronta.dataset.prontas ?? '[]') as { id: string; corpo: string }[];
+      pronta.addEventListener('change', () => {
+        const m = prontas.find((x) => x.id === pronta.value);
+        pronta.value = '';
+        if (!m) return;
+        const atual = texto.value.trim();
+        texto.value = (atual ? `${atual}\n\n${m.corpo}` : m.corpo).slice(0, texto.maxLength > 0 ? texto.maxLength : undefined);
+        texto.dispatchEvent(new Event('input', { bubbles: true }));
+        texto.focus();
+      });
+    }
   });
 </script>
