@@ -1,0 +1,198 @@
+---
+// Atendimento automático de uma conta do Instagram (card na aba da conta): as 20 situações que a IA pode responder
+// sozinha (liga/desliga e abordagem de cada uma) e as últimas decisões. Posta com _action=atendimento_config.
+import Button from '../ui/Button.astro';
+import { CONFIANCA_MINIMA, LIMITE_ABORDAGEM, MAX_POR_HORA } from '../../lib/atendimentoAutomatico';
+import type { DecisaoAtendimento, SituacaoConfig } from '../../server/inbox/atendimentoAutomatico';
+
+interface Props {
+  situacoes: SituacaoConfig[];
+  decisoes: DecisaoAtendimento[];
+  /** Uso das mensagens automáticas no mês (null = sem limite) */
+  uso: { uso: number; limite: number } | null;
+  iaConfigurada: boolean;
+  fluxoLigado: boolean;
+}
+
+const { situacoes, decisoes, uso, iaConfigurada, fluxoLigado } = Astro.props;
+const ligadas = situacoes.filter((s) => s.ativo).length;
+const esgotado = uso !== null && uso.uso >= uso.limite;
+const hora = (d: Date) =>
+  d.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+---
+
+<form method="post" class="at-form" data-form-sujo>
+  <input type="hidden" name="_action" value="atendimento_config" />
+
+  <div class="at-como">
+    <p>
+      Para cada mensagem do cliente, a IA reconhece a situação. Se ela estiver ligada aqui (e a IA tiver certeza de pelo
+      menos {Math.round(CONFIANCA_MINIMA * 100)}%), a resposta sai sozinha seguindo a abordagem que você escreveu: a IA
+      não inventa preço, data nem informação que não esteja na abordagem. A equipe pode responder junto a qualquer momento.
+    </p>
+    <p class="field-hint">
+      Proteções: só até 24 h depois da última mensagem do cliente, no máximo {MAX_POR_HORA} respostas automáticas por
+      conversa por hora e dentro do limite do plano.
+      {uso && <> Neste mês: <strong class="tabular">{uso.uso.toLocaleString('pt-BR')} de {uso.limite.toLocaleString('pt-BR')}</strong> mensagens automáticas (fluxo de proposta e atendimento).</>}
+    </p>
+    {esgotado && <p class="at-aviso">O limite de mensagens automáticas do plano neste mês acabou: o atendimento automático está parado até o mês que vem.</p>}
+    {!iaConfigurada && <p class="at-aviso">A IA não está configurada no servidor: o atendimento automático não responde.</p>}
+  </div>
+
+  <h4 class="at-sub">Situações <span class="at-contagem tabular">{ligadas} de {situacoes.length} ligadas</span></h4>
+  <p class="field-hint">
+    Ligue as situações que podem ser respondidas sem ninguém da equipe e ajuste a abordagem: o que dizer, com as
+    informações do seu buffet (endereço, horários, condições). Trechos entre parênteses são lembretes para você completar.
+  </p>
+  <ol class="at-situacoes">
+    {situacoes.map((s) => (
+      <li class:list={['at-situacao', { desligada: !s.ativo }]}>
+        <label class="switch"><input type="checkbox" name={`ativo_${s.chave}`} checked={s.ativo} data-at-ativo />{s.rotulo}</label>
+        <span class="field-hint">{s.descricao}</span>
+        {s.chave === 'pedido_orcamento' && fluxoLigado && <span class="field-hint at-nota">Com o fluxo de geração de proposta ligado, o pedido de orçamento começa o fluxo; esta abordagem só vale se o fluxo não puder começar.</span>}
+        <label class="sr-only" for={`at-${s.chave}`}>Abordagem de "{s.rotulo}"</label>
+        <textarea id={`at-${s.chave}`} class="control" name={`abordagem_${s.chave}`} rows="2" maxlength={LIMITE_ABORDAGEM} placeholder={s.sugerida}>{s.abordagem}</textarea>
+      </li>
+    ))}
+  </ol>
+
+  <div class="at-salvar">
+    <Button type="submit" variant="primary" icon="check" data-carregando="Salvando…">Salvar atendimento</Button>
+  </div>
+</form>
+
+<h4 class="at-sub">Últimas decisões</h4>
+{decisoes.length === 0 ? (
+  <p class="field-hint">Nenhuma mensagem analisada ainda.</p>
+) : (
+  <ul class="at-decisoes">
+    {decisoes.map((d) => (
+      <li class="at-decisao">
+        <div class="at-decisao-topo">
+          <a href={`/inbox/${d.conversa_id}`}>{d.cliente}</a>
+          <span class="at-quando tabular">{hora(d.created_at)}</span>
+          {d.enviada ? <span class="badge badge-success">Respondida</span> : <span class="badge">{d.motivo ?? 'Não respondida'}</span>}
+        </div>
+        {d.mensagem && <p class="at-msg">“{d.mensagem.slice(0, 200)}”</p>}
+        <p class="field-hint">
+          {d.situacao ?? 'Nenhuma situação'}
+          {d.confianca !== null && <> · confiança <span class="tabular">{Math.round(d.confianca * 100)}%</span></>}
+        </p>
+        {d.resposta && <p class="at-resposta">{d.resposta}</p>}
+      </li>
+    ))}
+  </ul>
+)}
+
+<script>
+  document.querySelectorAll<HTMLInputElement>('[data-at-ativo]').forEach((input) =>
+    input.addEventListener('change', () => input.closest('li')!.classList.toggle('desligada', !input.checked))
+  );
+</script>
+
+<style>
+  .at-como p {
+    margin: 0 0 var(--space-2);
+    color: var(--text-body);
+  }
+
+  .at-aviso {
+    margin: var(--space-2) 0 0;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-md);
+    background: var(--warning-bg);
+    border: 1px solid var(--warning-border);
+    color: var(--text-body);
+    font-size: var(--fs-13);
+  }
+
+  .at-sub {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    margin: var(--space-5) 0 var(--space-1);
+    font-size: var(--fs-14);
+    font-weight: var(--fw-medium);
+    color: var(--text-heading);
+  }
+
+  .at-contagem {
+    font-size: var(--fs-13);
+    font-weight: var(--fw-regular);
+    color: var(--text-secondary);
+  }
+
+  .at-situacoes,
+  .at-decisoes {
+    list-style: none;
+    margin: var(--space-3) 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .at-situacao,
+  .at-decisao {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: var(--space-3);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+  }
+
+  .at-situacao .control {
+    margin-top: var(--space-1);
+  }
+
+  .at-situacao.desligada {
+    background: var(--clay-25);
+  }
+
+  .at-situacao.desligada .control {
+    color: var(--text-muted);
+  }
+
+  .at-nota {
+    color: var(--text-body);
+  }
+
+  .at-salvar {
+    margin-top: var(--space-5);
+  }
+
+  .at-decisao-topo {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+
+  .at-decisao-topo a {
+    font-weight: var(--fw-medium);
+  }
+
+  .at-quando {
+    color: var(--text-secondary);
+    font-size: var(--fs-13);
+  }
+
+  .at-decisao-topo .badge {
+    margin-left: auto;
+  }
+
+  .at-msg,
+  .at-resposta {
+    margin: 0;
+    color: var(--text-body);
+    font-size: var(--fs-13);
+    white-space: pre-line;
+  }
+
+  .at-resposta {
+    padding-left: var(--space-3);
+    border-left: 2px solid var(--border-subtle);
+  }
+</style>

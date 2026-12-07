@@ -57,6 +57,8 @@ export interface EventoDirect {
   message?: {
     mid?: string;
     text?: string;
+    /** Toque numa resposta rápida (o título vem em `text`) */
+    quick_reply?: { payload?: string };
     is_echo?: boolean;
     is_deleted?: boolean;
     is_unsupported?: boolean;
@@ -197,8 +199,8 @@ export async function processarEventoDirect(ev: EventoDirect): Promise<'ok' | 'i
       eventoId: gravada.eventoId,
       chave: `inbox:${gravada.mensagemId}`,
     });
-    // Fluxo de proposta (se ligado na conta): em segundo plano, em fila por conversa; nunca falha aqui
-    void aoReceberMensagemInstagram(tenantId, gravada.conversaId, m.text?.trim() || null);
+    // Fluxo de proposta e atendimento automático (se ligados na conta): em segundo plano, em fila por conversa; nunca falha aqui
+    void aoReceberMensagemInstagram(tenantId, gravada.conversaId, gravada.mensagemId, m.text?.trim() || null, m.quick_reply?.payload ?? null);
   }
   return 'ok';
 }

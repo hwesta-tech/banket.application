@@ -183,8 +183,17 @@ export async function perfilContatoInstagram(token: string, igsid: string): Prom
  * Envia um texto no Direct. `humano` = resposta fora das 24 h (até 7 dias), com a tag HUMAN_AGENT: só pode ser
  * escrita por uma pessoa da equipe, nunca automática. Devolve o id da mensagem (o mesmo do eco no webhook).
  */
-export async function enviarMensagemInstagram(token: string, igsid: string, texto: string, humano: boolean): Promise<{ mid: string | null }> {
-  const corpo: Record<string, unknown> = { recipient: { id: igsid }, message: { text: texto } };
+export async function enviarMensagemInstagram(
+  token: string,
+  igsid: string,
+  texto: string,
+  humano: boolean,
+  /** Respostas rápidas (botões sob a mensagem; até 13, título de até 20 caracteres) */
+  botoes: { titulo: string; payload: string }[] = []
+): Promise<{ mid: string | null }> {
+  const message: Record<string, unknown> = { text: texto };
+  if (botoes.length) message.quick_replies = botoes.slice(0, 13).map((b) => ({ content_type: 'text', title: b.titulo, payload: b.payload }));
+  const corpo: Record<string, unknown> = { recipient: { id: igsid }, message };
   if (humano) Object.assign(corpo, { messaging_type: 'MESSAGE_TAG', tag: 'HUMAN_AGENT' });
   const r = await fetch(`${GRAPH}/${versao()}/me/messages`, {
     method: 'POST',

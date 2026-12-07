@@ -147,6 +147,36 @@ export function textoParaEnviar(p: PerguntaFluxo, opcoes: OpcaoFluxo[]): string 
   return `${p.texto}\n${opcoes.map((o, i) => `${i + 1}. ${o.rotulo}`).join('\n')}`;
 }
 
+/** Botões de resposta rápida do Instagram: até 13, com título de até 20 caracteres (não aparecem no computador). */
+export const MAX_BOTOES = 13;
+export const LIMITE_TITULO_BOTAO = 20;
+
+export interface BotaoResposta {
+  titulo: string;
+  payload: string;
+}
+
+/** Título curto da opção: sem o detalhe entre parênteses e cortado em 20 caracteres. */
+export function tituloBotao(rotulo: string): string {
+  const t = rotulo.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim() || rotulo.trim();
+  return t.length > LIMITE_TITULO_BOTAO ? `${t.slice(0, LIMITE_TITULO_BOTAO - 1).trimEnd()}…` : t;
+}
+
+/**
+ * Pergunta de escolha vira botões (o texto continua com a lista numerada, para quem está no computador). O payload
+ * leva a pergunta e o número da opção: o toque volta como a resposta "N" àquela pergunta. Mais de 13 opções: só a lista.
+ */
+export function botoesDaPergunta(p: PerguntaFluxo, opcoes: OpcaoFluxo[]): BotaoResposta[] {
+  if (!opcoes.length || opcoes.length > MAX_BOTOES) return [];
+  return opcoes.map((o, i) => ({ titulo: tituloBotao(o.rotulo), payload: `fp:${p.chave}:${i + 1}` }));
+}
+
+/** Toque num botão do fluxo: o número da opção, se o botão é da pergunta `chave` (botão antigo de outra pergunta não vale). */
+export function respostaDoBotao(payload: string | null | undefined, chave: string): string | null {
+  const m = /^fp:([a-z_]+):(\d{1,2})$/.exec(payload ?? '');
+  return m && m[1] === chave ? m[2] : null;
+}
+
 // ---------------------------------------------------------------------------
 // Conferência dos valores
 // ---------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 ---
 // Configuração do fluxo de geração de proposta de uma conta do Instagram (card na aba da conta): perguntas do
-// formulário de captação que o fluxo faz (liga/desliga, texto e ordem), a apresentação automática, a abertura e o
-// encerramento. Posta na própria página com _action=fluxo_config.
+// formulário de captação que o fluxo faz (liga/desliga, texto e ordem), a abertura e o encerramento (a apresentação
+// automática tem card próprio). Posta na própria página com _action=fluxo_config.
 import Button from '../ui/Button.astro';
 import Icon from '../ui/Icon.astro';
 import { CATALOGO_FLUXO, LIMITE_TEXTO_PERGUNTA, perguntaDoCatalogo } from '../../lib/fluxoProposta';
@@ -72,18 +72,13 @@ const condicao = (chave: string) => {
   <h4 class="fluxo-sub">Mensagens</h4>
   <div class="form-grid">
     <div class="field span-2">
-      <label for="fp-apresentacao">Apresentação<span class="obrigatorio">*</span></label>
-      <textarea id="fp-apresentacao" name="apresentacao" rows="2" required maxlength="500">{config.apresentacao}</textarea>
-      <span class="field-hint">Vai antes da 1ª mensagem automática de cada conversa: o cliente precisa saber que fala com um atendimento automático.</span>
-    </div>
-    <div class="field span-2">
       <label for="fp-inicio">Abertura do fluxo<span class="obrigatorio">*</span></label>
       <textarea id="fp-inicio" name="mensagem_inicio" rows="3" required maxlength={LIMITE_TEXTO_INSTAGRAM}>{config.mensagem_inicio}</textarea>
     </div>
     <div class="field span-2">
       <label for="fp-fim">Encerramento<span class="obrigatorio">*</span></label>
       <textarea id="fp-fim" name="mensagem_fim" rows="3" required maxlength={LIMITE_TEXTO_INSTAGRAM}>{config.mensagem_fim}</textarea>
-      <span class="field-hint">Variáveis nas três mensagens: <code>{'{empresa}'}</code> e <code>{'{nome_cliente}'}</code>.</span>
+      <span class="field-hint">Variáveis nas duas mensagens: <code>{'{empresa}'}</code> e <code>{'{nome_cliente}'}</code>.</span>
     </div>
   </div>
 

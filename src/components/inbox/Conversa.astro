@@ -10,6 +10,7 @@ import { ROTULOS_STATUS, type ConversaDetalhe } from '../../server/conversas';
 import { JANELA_HUMANA_MS, JANELA_PADRAO_MS, LIMITE_TEXTO_INSTAGRAM, janelaInstagram } from '../../lib/instagram';
 import type { ModeloPronto } from '../../server/emailModelos';
 import type { FluxoResumo } from '../../server/inbox/fluxoProposta';
+import { situacaoPorChave } from '../../lib/atendimentoAutomatico';
 import '../../styles/inbox.css';
 
 // E-mail recebido no iframe isolado: sem imagens e estilos remotos, para abrir a mensagem não avisar o remetente
@@ -75,6 +76,12 @@ const textoDoHtml = (html: string) =>
     .trim();
 
 const classeStatus: Record<string, string> = { entregue: 'badge-success', devolvida: 'badge-danger', falhou: 'badge-danger' };
+/** Selo da mensagem automática: "Automática · <situação>" ou "Automática · Fluxo de proposta". */
+const seloAutomatica = (m: { automacao: string | null; automacao_detalhe: string | null }) => {
+  if (m.automacao === 'fluxo_proposta') return 'Automática · Fluxo de proposta';
+  const situacao = m.automacao === 'atendimento' ? situacaoPorChave(m.automacao_detalhe)?.rotulo : null;
+  return situacao ? `Automática · ${situacao}` : 'Automática';
+};
 ---
 
 <section class="inbox-conversa" data-conversa={c.id}>
@@ -214,7 +221,7 @@ const classeStatus: Record<string, string> = { entregue: 'badge-success', devolv
             <p class="mensagem-autor">
               {m.direcao === 'saida' ? (m.usuario_nome ?? m.de) : m.de}
               <span class="mensagem-quando">{dataHora(m.created_at)}</span>
-              {m.automatica && <span class="badge badge-info" title="Enviada pelo sistema (fluxo de proposta)">Automática</span>}
+              {m.automatica && <span class="badge badge-info" title="Enviada pelo sistema, não por uma pessoa">{seloAutomatica(m)}</span>}
               {m.direcao === 'saida' && (
                 <span class:list={['badge', classeStatus[m.status]]} title={m.status_detalhe ?? undefined}>{ROTULOS_STATUS[m.status]}</span>
               )}

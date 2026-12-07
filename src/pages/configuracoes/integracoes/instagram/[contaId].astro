@@ -1,7 +1,8 @@
 ---
 // Configurações › Integrações › aba de uma conta do Instagram (owner/admin): um card por recurso ligado na aba
-// "Contas e permissões": Mensagens pré-definidas e Fluxo de geração de proposta (Atendimento automático entra na
-// próxima entrega). Conta desconectada continua com a aba (mensagens e configuração ficam guardadas).
+// "Contas e permissões": Mensagens pré-definidas, Fluxo de geração de proposta e Atendimento automático (com qualquer
+// um dos dois últimos, também a Apresentação automática). Conta desconectada continua com a aba (mensagens e
+// configuração ficam guardadas).
 import AppLayout from '../../../../layouts/AppLayout.astro';
 import SectionCard from '../../../../components/ui/SectionCard.astro';
 import EstadoVazio from '../../../../components/ui/EstadoVazio.astro';
@@ -10,6 +11,8 @@ import IntegracoesAbas from '../../../../components/integracoes/IntegracoesAbas.
 import MensagensProntasLista from '../../../../components/instagram/MensagensProntasLista.astro';
 import MensagensProntasDrawer from '../../../../components/instagram/MensagensProntasDrawer.astro';
 import FluxoPropostaConfig from '../../../../components/instagram/FluxoPropostaConfig.astro';
+import AtendimentoAutomaticoConfig from '../../../../components/instagram/AtendimentoAutomaticoConfig.astro';
+import ApresentacaoAutomatica from '../../../../components/instagram/ApresentacaoAutomatica.astro';
 import { handleFormPost } from '../../../../lib/actions';
 import { UserError } from '../../../../lib/forms';
 import { withTenant } from '../../../../lib/db';
@@ -18,6 +21,8 @@ import { podeUsarEm, usoDoLimite } from '../../../../lib/planos/gating';
 import { openAiConfigurada } from '../../../../lib/openai';
 import { CONTAGEM_SQL } from '../../../../server/planos';
 import { RECURSO_PLANO, carregarConfigFluxo, salvarConfigFluxo } from '../../../../server/inbox/fluxoProposta';
+import { apresentacaoDaConta, salvarApresentacao } from '../../../../server/inbox/automaticas';
+import { carregarSituacoes, salvarSituacoes, ultimasDecisoes } from '../../../../server/inbox/atendimentoAutomatico';
 import { contasInstagram } from '../../../../server/instagram';
 import { acaoMensagemPronta, listarMensagensProntas } from '../../../../server/inbox/mensagensProntas';
 
@@ -27,6 +32,8 @@ const contas = await contasInstagram(user.tenantId);
 const conta = contas.find((c) => c.id === contaId);
 if (!conta) return Astro.redirect('/configuracoes/integracoes');
 
+const automacao = conta.fluxo_proposta_ativo || conta.atendimento_automatico_ativo;
+
 if (Astro.request.method === 'POST') {
   return handleFormPost(Astro, async (data) => {
     if (data._action === 'fluxo_config') {
@@ -34,18 +41,33 @@ if (Astro.request.method === 'POST') {
       await withTenant(user.tenantId, (db) => salvarConfigFluxo(db, user, conta.id, data));
       return 'Fluxo de proposta salvo.';
     }
+    if (data._action === 'atendimento_config') {
+      if (!conta.atendimento_automatico_ativo) throw new UserError('Ligue "Atendimento automático" na aba Contas e permissões.');
+      await withTenant(user.tenantId, (db) => salvarSituacoes(db, user, conta.id, data));
+      return 'Atendimento automático salvo.';
+    }
+    if (data._action === 'apresentacao') {
+      if (!automacao) throw new UserError('Ligue o fluxo de proposta ou o atendimento automático na aba Contas e permissões.');
+      await withTenant(user.tenantId, (db) => salvarApresentacao(db, user, conta.id, data));
+      return 'Apresentação salva.';
+    }
     if (!conta.mensagens_prontas_ativo) return 'Ligue "Mensagens pré-definidas" na aba Contas e permissões.';
     return withTenant(user.tenantId, (db) => acaoMensagemPronta(db, user, conta.id, data));
   });
 }
 
 const mensagens = conta.mensagens_prontas_ativo ? await withTenant(user.tenantId, (db) => listarMensagensProntas(db, conta.id)) : [];
-const fluxo = conta.fluxo_proposta_ativo
+const auto = automacao
   ? await withTenant(user.tenantId, async (db) => ({
-      config: await carregarConfigFluxo(db, conta.id),
+      apresentacao: await apresentacaoDaConta(db, conta.id),
       uso: await usoDoLimite(db, user.tenantId, RECURSO_PLANO, CONTAGEM_SQL[RECURSO_PLANO]),
+      fluxo: conta.fluxo_proposta_ativo ? await carregarConfigFluxo(db, conta.id) : null,
+      atendimento: conta.atendimento_automatico_ativo
+        ? { situacoes: await carregarSituacoes(db, conta.id), decisoes: await ultimasDecisoes(db, conta.id) }
+        : null,
     }))
   : null;
+const iaConfigurada = openAiConfigurada();
 const temConfiguracoes = podeUsarEm(Astro.locals.plano, 'configuracoes');
 const rotulo = conta.username ? `@${conta.username}` : (conta.nome ?? 'Conta do Instagram');
 const nenhumRecurso = !conta.mensagens_prontas_ativo && !conta.fluxo_proposta_ativo && !conta.atendimento_automatico_ativo;
@@ -78,9 +100,19 @@ const nenhumRecurso = !conta.mensagens_prontas_ativo && !conta.fluxo_proposta_at
           <MensagensProntasLista contaId={conta.id} mensagens={mensagens} />
         </SectionCard>
       )}
-      {fluxo && (
+      {auto && (
+        <SectionCard title="Apresentação automática" icon="messages" description="A primeira mensagem automática de cada conversa vem com esta apresentação.">
+          <ApresentacaoAutomatica apresentacao={auto.apresentacao} />
+        </SectionCard>
+      )}
+      {auto?.fluxo && (
         <SectionCard title="Fluxo de geração de proposta" icon="list-check" description="Perguntas feitas pelo Direct, uma por vez, para montar o pedido de orçamento sem ninguém da equipe precisar perguntar.">
-          <FluxoPropostaConfig config={fluxo.config} uso={fluxo.uso} iaConfigurada={openAiConfigurada()} />
+          <FluxoPropostaConfig config={auto.fluxo} uso={auto.uso} iaConfigurada={iaConfigurada} />
+        </SectionCard>
+      )}
+      {auto?.atendimento && (
+        <SectionCard title="Atendimento automático" icon="sparkles" description="Respostas da IA às perguntas frequentes no Direct, nas situações que você ligar e do jeito que você definir.">
+          <AtendimentoAutomaticoConfig situacoes={auto.atendimento.situacoes} decisoes={auto.atendimento.decisoes} uso={auto.uso} iaConfigurada={iaConfigurada} fluxoLigado={conta.fluxo_proposta_ativo} />
         </SectionCard>
       )}
     </div>

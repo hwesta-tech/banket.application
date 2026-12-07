@@ -15,8 +15,8 @@ import { isAdmin, type SessionUser } from '../../lib/auth';
 import { UserError } from '../../lib/forms';
 import { hojeSaoPaulo } from '../../lib/datas';
 import { openAiConfigurada, openAiJson } from '../../lib/openai';
-import { limite, podeUsar } from '../../lib/planos/gating';
-import { ErroInstagram, LIMITE_TEXTO_INSTAGRAM, enviarMensagemInstagram, janelaInstagram } from '../../lib/instagram';
+import { podeUsar } from '../../lib/planos/gating';
+import { LIMITE_TEXTO_INSTAGRAM } from '../../lib/instagram';
 import { lerConfig, montarFormulario, type RespostaResumo } from '../../lib/formularios/modelo';
 import {
   A_DEFINIR,
@@ -32,6 +32,9 @@ import {
   proximaPergunta,
   resumoFluxo,
   textoParaEnviar,
+  botoesDaPergunta,
+  respostaDoBotao,
+  type BotaoResposta,
   validarValor,
   type ChaveFluxo,
   type OpcaoFluxo,
@@ -39,23 +42,23 @@ import {
   type PerguntaFluxo,
   type RespostasFluxo,
 } from '../../lib/fluxoProposta';
-import { tokenDaConta } from '../instagram';
-import { trecho, type ConversaDetalhe } from '../conversas';
+import type { ConversaDetalhe } from '../conversas';
 import { briefingDoPedido, opcoesDoFormulario, variaveisAvisoPedido } from '../formularios';
 import { clienteSchema, salvarCliente } from '../clientes';
 import { criarEvento, eventoSchema } from '../eventos';
 import { registrarTimeline } from '../timeline';
 import { avisarWhatsapp } from '../whatsapp';
-import { CONTAGEM_SQL } from '../planos';
+import { MOTIVO_ENVIO, RECURSO_PLANO, enviarAutomaticas } from './automaticas';
+import { atenderMensagem } from './atendimentoAutomatico';
 
-export const RECURSO_PLANO = 'instagram_automacao_mes';
+export { RECURSO_PLANO };
+const FLUXO = { tipo: 'fluxo_proposta' } as const;
 /** Confiança mínima da IA para começar o fluxo sozinha. */
 const CONFIANCA_INICIO = 0.75;
 /** Conversa que já teve fluxo não recomeça sozinha por 30 dias (o botão manual continua valendo). */
 const DIAS_SEM_RECOMECAR = 30;
 
 export const TEXTOS_PADRAO = {
-  apresentacao: 'Olá! Esta é uma mensagem automática da {empresa}. Uma pessoa da nossa equipe também acompanha esta conversa.',
   mensagem_inicio: 'Que bom que você quer um orçamento! Vou fazer algumas perguntas rápidas para montar o seu pedido. Se preferir parar, é só dizer "cancelar".',
   mensagem_fim: 'Pronto, {nome_cliente}! Recebemos o seu pedido. A nossa equipe vai preparar a proposta e falar com você em breve.',
 } as const;
@@ -67,7 +70,6 @@ const MENSAGEM_NAO_ENTENDI = 'Desculpe, não consegui entender.';
 // ---------------------------------------------------------------------------
 export interface ConfigFluxo {
   perguntas: PerguntaFluxo[];
-  apresentacao: string;
   mensagem_inicio: string;
   mensagem_fim: string;
   /** false = a conta ainda usa a configuração inicial (nada salvo) */
@@ -75,15 +77,14 @@ export interface ConfigFluxo {
 }
 
 export async function carregarConfigFluxo(db: Db, contaId: string): Promise<ConfigFluxo> {
-  const { rows } = await db.query<{ perguntas: unknown; apresentacao: string | null; mensagem_inicio: string | null; mensagem_fim: string | null }>(
-    'SELECT perguntas, apresentacao, mensagem_inicio, mensagem_fim FROM instagram_fluxo_config WHERE conta_id = $1',
+  const { rows } = await db.query<{ perguntas: unknown; mensagem_inicio: string | null; mensagem_fim: string | null }>(
+    'SELECT perguntas, mensagem_inicio, mensagem_fim FROM instagram_fluxo_config WHERE conta_id = $1',
     [contaId]
   );
   const c = rows[0];
   const perguntas = c && Array.isArray(c.perguntas) ? normalizarPerguntas(c.perguntas as { chave: string; texto?: string }[]) : perguntasPadrao();
   return {
     perguntas,
-    apresentacao: c?.apresentacao ?? TEXTOS_PADRAO.apresentacao,
     mensagem_inicio: c?.mensagem_inicio ?? TEXTOS_PADRAO.mensagem_inicio,
     mensagem_fim: c?.mensagem_fim ?? TEXTOS_PADRAO.mensagem_fim,
     salva: Boolean(c),
@@ -94,7 +95,6 @@ const textoMensagem = (max: number, rotulo: string) =>
   z.preprocess((v) => (typeof v === 'string' ? v.trim() : ''), z.string().min(1, `Escreva ${rotulo}.`).max(max, `${rotulo[0].toUpperCase()}${rotulo.slice(1)} pode ter até ${max} caracteres.`));
 
 const configSchema = z.object({
-  apresentacao: textoMensagem(500, 'a apresentação'),
   mensagem_inicio: textoMensagem(LIMITE_TEXTO_INSTAGRAM, 'a mensagem de abertura'),
   mensagem_fim: textoMensagem(LIMITE_TEXTO_INSTAGRAM, 'a mensagem de encerramento'),
 });
@@ -108,11 +108,11 @@ export async function salvarConfigFluxo(db: Db, user: SessionUser, contaId: stri
   const perguntas = normalizarPerguntas(chaves.map((chave) => ({ chave, texto: typeof data[`texto_${chave}`] === 'string' ? (data[`texto_${chave}`] as string) : '' })));
   if (!perguntas.length) throw new UserError('Escolha ao menos uma pergunta para o fluxo.');
   await db.query(
-    `INSERT INTO instagram_fluxo_config (conta_id, tenant_id, perguntas, apresentacao, mensagem_inicio, mensagem_fim, atualizado_por)
-     VALUES ($1, app_tenant_id(), $2, $3, $4, $5, $6)
-     ON CONFLICT (conta_id) DO UPDATE SET perguntas = EXCLUDED.perguntas, apresentacao = EXCLUDED.apresentacao,
+    `INSERT INTO instagram_fluxo_config (conta_id, tenant_id, perguntas, mensagem_inicio, mensagem_fim, atualizado_por)
+     VALUES ($1, app_tenant_id(), $2, $3, $4, $5)
+     ON CONFLICT (conta_id) DO UPDATE SET perguntas = EXCLUDED.perguntas,
        mensagem_inicio = EXCLUDED.mensagem_inicio, mensagem_fim = EXCLUDED.mensagem_fim, atualizado_por = EXCLUDED.atualizado_por, updated_at = now()`,
-    [contaId, JSON.stringify(perguntas), textos.apresentacao, textos.mensagem_inicio, textos.mensagem_fim, user.id]
+    [contaId, JSON.stringify(perguntas), textos.mensagem_inicio, textos.mensagem_fim, user.id]
   );
 }
 
@@ -226,89 +226,6 @@ export async function podeIniciarFluxo(db: Db, conversa: ConversaDetalhe, fluxo:
 }
 
 // ---------------------------------------------------------------------------
-// Envio das mensagens automáticas
-// ---------------------------------------------------------------------------
-type ResultadoEnvio = 'ok' | 'janela' | 'limite' | 'desconectada' | 'erro';
-
-const MOTIVO_ENVIO: Record<Exclude<ResultadoEnvio, 'ok'>, string> = {
-  janela: 'O cliente não escreveu nas últimas 24 h: mensagens automáticas só podem sair dentro desse prazo. Aguarde ele escrever de novo.',
-  limite: 'O limite de mensagens automáticas do plano neste mês acabou.',
-  desconectada: 'Esta conta do Instagram está desconectada (ou o acesso venceu). Conecte de novo em Configurações › Integrações.',
-  erro: 'O Instagram recusou a mensagem automática. Tente de novo em instantes.',
-};
-
-const aplicar = (texto: string, v: { empresa: string; nome_cliente: string }) =>
-  texto.replace(/\{empresa\}/g, v.empresa).replace(/\{nome_cliente\}/g, v.nome_cliente).trim();
-
-/** Primeiro nome do cliente para as mensagens ({nome_cliente}): a resposta do fluxo, o nome do perfil ou o @. */
-function nomeCliente(respostas: RespostasFluxo, c: { ig_nome: string | null; ig_username: string | null }): string {
-  const nome = respostas.nome?.valor ?? c.ig_nome;
-  if (nome) return nome.trim().split(/\s+/)[0];
-  return c.ig_username ? `@${c.ig_username}` : '';
-}
-
-/**
- * Envia as mensagens automáticas, uma a uma, dentro da janela de 24 h e do limite do plano. A 1ª mensagem automática
- * da conversa vai antes, com a apresentação. Grava cada uma como saída `automatica` (o eco do Instagram não duplica).
- */
-async function enviarAutomaticas(tenantId: string, conversaId: string, textos: string[], respostas: RespostasFluxo): Promise<ResultadoEnvio> {
-  const ctx = await withTenant(tenantId, async (db) => {
-    const { rows } = await db.query<{
-      ig_conta_id: string | null; ig_contato_id: string | null; ig_ultima_entrada_em: Date | null; ig_apresentou_em: Date | null;
-      ig_nome: string | null; ig_username: string | null; empresa: string; conta_id: string | null;
-    }>(
-      `SELECT c.ig_conta_id, c.ig_contato_id, c.ig_ultima_entrada_em, c.ig_apresentou_em, c.ig_nome, c.ig_username,
-              (SELECT nome FROM tenants LIMIT 1) AS empresa, ic.id AS conta_id
-         FROM conversas c LEFT JOIN instagram_contas ic ON ic.ig_user_id = c.ig_conta_id
-        WHERE c.id = $1 AND c.canal = 'instagram'`,
-      [conversaId]
-    );
-    const c = rows[0];
-    if (!c?.ig_conta_id || !c.ig_contato_id) return null;
-    const acesso = await tokenDaConta(db, c.ig_conta_id);
-    const config = c.conta_id ? await carregarConfigFluxo(db, c.conta_id) : null;
-    const uso = Number((await db.query<{ n: number }>(CONTAGEM_SQL[RECURSO_PLANO])).rows[0]?.n ?? 0);
-    return { ...c, acesso, config, uso };
-  });
-  if (!ctx) return 'erro';
-  if (!ctx.acesso) return 'desconectada';
-  if (janelaInstagram(ctx.ig_ultima_entrada_em) !== 'aberta') return 'janela';
-
-  const variaveis = { empresa: ctx.empresa, nome_cliente: nomeCliente(respostas, ctx) };
-  const mensagens = textos.map((t) => aplicar(t, variaveis)).filter(Boolean);
-  const apresentar = !ctx.ig_apresentou_em && ctx.config;
-  if (apresentar) mensagens.unshift(aplicar(ctx.config!.apresentacao, variaveis));
-  const max = await limite(tenantId, RECURSO_PLANO);
-  if (ctx.uso + mensagens.length > max) return 'limite';
-
-  for (const texto of mensagens) {
-    const corpo = texto.slice(0, LIMITE_TEXTO_INSTAGRAM);
-    let mid: string | null;
-    try {
-      ({ mid } = await enviarMensagemInstagram(ctx.acesso.token, ctx.ig_contato_id!, corpo, false));
-    } catch (err) {
-      console.error('[instagram] mensagem automática recusada:', err instanceof ErroInstagram ? err.message : err);
-      return 'erro';
-    }
-    await withTenant(tenantId, async (db) => {
-      await db.query(
-        `INSERT INTO mensagens (tenant_id, conversa_id, direcao, de, texto, ig_mid, status, status_em, automatica, automacao)
-         VALUES ($1, $2, 'saida', 'Atendimento automático', $3, $4, 'enviada', now(), true, 'fluxo_proposta')
-         ON CONFLICT (ig_mid) WHERE ig_mid IS NOT NULL DO UPDATE SET de = EXCLUDED.de, automatica = true, automacao = EXCLUDED.automacao`,
-        [tenantId, conversaId, corpo, mid]
-      );
-      await db.query(
-        `UPDATE conversas SET ultima_mensagem_em = now(), ultima_direcao = 'saida', ultimo_trecho = $2,
-                ig_apresentou_em = COALESCE(ig_apresentou_em, now()), updated_at = now()
-          WHERE id = $1`,
-        [conversaId, trecho(corpo, null)]
-      );
-    });
-  }
-  return 'ok';
-}
-
-// ---------------------------------------------------------------------------
 // Início, encerramento e conclusão
 // ---------------------------------------------------------------------------
 type Extra = { chave: string; valor: string };
@@ -364,11 +281,16 @@ export async function iniciarFluxo(
     );
     if (!novo[0]) throw new UserError('O fluxo de proposta já está em andamento nesta conversa.');
     const textos = [config.mensagem_inicio];
-    if (proxima) textos.push(textoParaEnviar(proxima, opcoesDaPergunta(proxima.chave, opcoes, respostas)));
-    return { id: novo[0].id, textos, respostas, completo: !proxima };
+    let botoes: BotaoResposta[] = [];
+    if (proxima) {
+      const opc = opcoesDaPergunta(proxima.chave, opcoes, respostas);
+      textos.push(textoParaEnviar(proxima, opc));
+      botoes = botoesDaPergunta(proxima, opc);
+    }
+    return { id: novo[0].id, textos, botoes, respostas, completo: !proxima };
   });
 
-  const envio = await enviarAutomaticas(tenantId, conversaId, inicio.textos, inicio.respostas);
+  const envio = await enviarAutomaticas(tenantId, conversaId, inicio.textos, FLUXO, inicio.respostas.nome?.valor, inicio.botoes);
   if (envio !== 'ok') {
     // Nada saiu (ou a abertura falhou): o fluxo não fica pendurado
     await withTenant(tenantId, (db) => db.query('DELETE FROM instagram_fluxos WHERE id = $1', [inicio.id]));
@@ -478,7 +400,7 @@ async function concluirFluxo(tenantId: string, fluxoId: string): Promise<void> {
     eventoId: feito.eventoId,
     chave: `pedido:${feito.eventoId}`,
   });
-  const envio = await enviarAutomaticas(tenantId, feito.conversaId, [feito.fim], feito.respostas);
+  const envio = await enviarAutomaticas(tenantId, feito.conversaId, [feito.fim], FLUXO, feito.respostas.nome?.valor);
   if (envio !== 'ok') console.warn('[instagram] encerramento do fluxo não enviado:', envio);
 }
 
@@ -611,7 +533,7 @@ async function interpretar(f: FluxoLinha, atual: PerguntaFluxo, opcoes: OpcoesFl
 }
 
 /** Mensagem do cliente com o fluxo em andamento. */
-async function responderNoFluxo(tenantId: string, fluxoId: string, mensagem: string): Promise<void> {
+async function responderNoFluxo(tenantId: string, fluxoId: string, mensagem: string, payload: string | null): Promise<'outro_assunto' | void> {
   const hoje = hojeSaoPaulo();
   const ctx = await withTenant(tenantId, async (db) => {
     const { rows } = await db.query<FluxoLinha>(`SELECT * FROM instagram_fluxos WHERE id = $1 AND status = 'em_andamento'`, [fluxoId]);
@@ -622,8 +544,10 @@ async function responderNoFluxo(tenantId: string, fluxoId: string, mensagem: str
   const atual = f.perguntas.find((p) => p.chave === f.pergunta_atual) ?? proximaPergunta(f.perguntas, f.respostas, opcoes);
   if (!atual) return concluirFluxo(tenantId, f.id);
 
-  const r = await interpretar(f, atual, opcoes, mensagem, hoje);
-  if (!r || r.intencao === 'outro_assunto') return; // a equipe (ou o atendimento automático) responde; a pergunta continua
+  // Toque num botão da pergunta atual vale como o número da opção (o título pode ter vindo cortado)
+  const r = await interpretar(f, atual, opcoes, respostaDoBotao(payload, atual.chave) ?? mensagem, hoje);
+  if (!r) return; // IA fora do ar: a equipe vê a mensagem no Inbox
+  if (r.intencao === 'outro_assunto') return 'outro_assunto'; // a equipe (ou o atendimento automático) responde; a pergunta continua
 
   // As mensagens da conversa chegam em fila (aoReceberMensagemInstagram); o status protege do "Encerrar fluxo" no meio
   const atualizar = (sql: string, params: unknown[]) =>
@@ -631,7 +555,7 @@ async function responderNoFluxo(tenantId: string, fluxoId: string, mensagem: str
 
   if (r.intencao === 'cancelar') {
     const ok = await atualizar(`UPDATE instagram_fluxos SET status = 'cancelado', motivo_fim = 'Cancelado pelo cliente', pergunta_atual = NULL, encerrado_em = now(), updated_at = now()`, []);
-    if (ok) await enviarAutomaticas(tenantId, f.conversa_id, [MENSAGEM_CANCELADO], f.respostas);
+    if (ok) await enviarAutomaticas(tenantId, f.conversa_id, [MENSAGEM_CANCELADO], FLUXO, f.respostas.nome?.valor);
     return;
   }
 
@@ -646,7 +570,7 @@ async function responderNoFluxo(tenantId: string, fluxoId: string, mensagem: str
       respostas[atual.chave] = { valor: v.valor, rotulo: v.rotulo };
     } else if (f.tentativas < 1) {
       const ok = await atualizar('UPDATE instagram_fluxos SET tentativas = tentativas + 1, updated_at = now()', []);
-      if (ok) await enviarAutomaticas(tenantId, f.conversa_id, [`${MENSAGEM_NAO_ENTENDI} ${textoParaEnviar(atual, opc)}`], f.respostas);
+      if (ok) await enviarAutomaticas(tenantId, f.conversa_id, [`${MENSAGEM_NAO_ENTENDI} ${textoParaEnviar(atual, opc)}`], FLUXO, f.respostas.nome?.valor, botoesDaPergunta(atual, opc));
       return;
     } else {
       respostas[atual.chave] = { valor: null, rotulo: A_DEFINIR };
@@ -660,7 +584,8 @@ async function responderNoFluxo(tenantId: string, fluxoId: string, mensagem: str
   ]);
   if (!ok) return;
   if (!proxima) return concluirFluxo(tenantId, f.id);
-  const envio = await enviarAutomaticas(tenantId, f.conversa_id, [textoParaEnviar(proxima, opcoesDaPergunta(proxima.chave, opcoes, respostas))], respostas);
+  const opcProxima = opcoesDaPergunta(proxima.chave, opcoes, respostas);
+  const envio = await enviarAutomaticas(tenantId, f.conversa_id, [textoParaEnviar(proxima, opcProxima)], FLUXO, respostas.nome?.valor, botoesDaPergunta(proxima, opcProxima));
   if (envio === 'limite') {
     await withTenant(tenantId, (db) =>
       db.query(
@@ -674,9 +599,9 @@ async function responderNoFluxo(tenantId: string, fluxoId: string, mensagem: str
   }
 }
 
-/** Sem fluxo: a IA confere se o cliente está pedindo orçamento e, se sim, começa o fluxo. */
-async function talvezIniciar(tenantId: string, conversaId: string): Promise<void> {
-  if (!openAiConfigurada() || !(await podeUsar(tenantId, RECURSO_PLANO))) return;
+/** Sem fluxo: a IA confere se o cliente está pedindo orçamento e, se sim, começa o fluxo (true = começou). */
+async function talvezIniciar(tenantId: string, conversaId: string): Promise<boolean> {
+  if (!openAiConfigurada() || !(await podeUsar(tenantId, RECURSO_PLANO))) return false;
   const ctx = await withTenant(tenantId, async (db) => {
     const { rows } = await db.query<{ evento_id: string | null; ig_conta_id: string | null; recente: boolean }>(
       `SELECT c.evento_id, c.ig_conta_id,
@@ -698,21 +623,38 @@ async function talvezIniciar(tenantId: string, conversaId: string): Promise<void
     if (!msgs.length) return null;
     return { config: await carregarConfigFluxo(db, conta.id), opcoes: await opcoesDoFluxo(db), mensagens: msgs.map((m) => m.texto) };
   });
-  if (!ctx) return;
+  if (!ctx) return false;
   const hoje = hojeSaoPaulo();
   let r;
   try {
     r = await detectarPedido(ctx.mensagens, ctx.config.perguntas, ctx.opcoes, hoje);
   } catch (err) {
     console.warn('[instagram] IA (detecção de pedido) indisponível:', err instanceof Error ? err.message : err);
-    return;
+    return false;
   }
-  if (!r.pedido_orcamento || r.confianca < CONFIANCA_INICIO) return;
+  if (!r.pedido_orcamento || r.confianca < CONFIANCA_INICIO) return false;
   try {
     await iniciarFluxo(tenantId, conversaId, { por: 'ia' }, r.extras ?? []);
+    return true;
   } catch (err) {
     if (!(err instanceof UserError)) throw err; // corrida com o botão manual ou recurso desligado: nada a fazer
+    return false;
   }
+}
+
+/** Depois da resposta automática a uma mensagem fora do assunto, o fluxo repete a pergunta em que está. */
+async function repetirPerguntaAtual(tenantId: string, fluxoId: string): Promise<void> {
+  const ctx = await withTenant(tenantId, async (db) => {
+    const { rows } = await db.query<FluxoLinha>(`SELECT * FROM instagram_fluxos WHERE id = $1 AND status = 'em_andamento'`, [fluxoId]);
+    return rows[0] ? { f: rows[0], opcoes: await opcoesDoFluxo(db) } : null;
+  });
+  if (!ctx) return;
+  const { f, opcoes } = ctx;
+  const atual = f.perguntas.find((p) => p.chave === f.pergunta_atual);
+  if (!atual) return;
+  const opc = opcoesDaPergunta(atual.chave, opcoes, f.respostas);
+  const envio = await enviarAutomaticas(tenantId, f.conversa_id, [textoParaEnviar(atual, opc)], FLUXO, f.respostas.nome?.valor, botoesDaPergunta(atual, opc));
+  if (envio !== 'ok') console.warn('[instagram] pergunta do fluxo não repetida:', envio);
 }
 
 // Uma mensagem por vez em cada conversa (o cliente costuma mandar várias seguidas)
@@ -722,7 +664,13 @@ const filas = new Map<string, Promise<void>>();
  * Chamado depois que uma mensagem do cliente foi gravada (server/inbox/instagram.ts). Nunca lança: falha aqui não
  * pode fazer o webhook reprocessar a mensagem.
  */
-export function aoReceberMensagemInstagram(tenantId: string, conversaId: string, texto: string | null): Promise<void> {
+export function aoReceberMensagemInstagram(
+  tenantId: string,
+  conversaId: string,
+  mensagemId: string | null,
+  texto: string | null,
+  payload: string | null = null
+): Promise<void> {
   const anterior = filas.get(conversaId) ?? Promise.resolve();
   const atual = anterior
     .then(async () => {
@@ -743,13 +691,20 @@ export function aoReceberMensagemInstagram(tenantId: string, conversaId: string,
         }
         return f?.id ?? null;
       });
+      const temTexto = Boolean(texto?.trim());
       if (ativo) {
-        if (texto?.trim()) await responderNoFluxo(tenantId, ativo, texto);
+        if (!temTexto) return;
+        // Fora do assunto da pergunta: o atendimento automático responde (se a situação estiver ligada) e a pergunta volta
+        if ((await responderNoFluxo(tenantId, ativo, texto!, payload)) === 'outro_assunto' && (await atenderMensagem(tenantId, conversaId, mensagemId)) === 'respondeu') {
+          await repetirPerguntaAtual(tenantId, ativo);
+        }
         return;
       }
-      await talvezIniciar(tenantId, conversaId);
+      // Sem fluxo: o atendimento automático classifica; "Pedido de orçamento" começa o fluxo (se ligado na conta)
+      const atendimento = temTexto ? await atenderMensagem(tenantId, conversaId, mensagemId, { iniciarFluxo: () => talvezIniciar(tenantId, conversaId) }) : 'desligado';
+      if (atendimento === 'desligado') await talvezIniciar(tenantId, conversaId);
     })
-    .catch((err) => console.error('[instagram] fluxo de proposta:', err instanceof Error ? err.message : err))
+    .catch((err) => console.error('[instagram] automação do Direct:', err instanceof Error ? err.message : err))
     .finally(() => {
       if (filas.get(conversaId) === atual) filas.delete(conversaId);
     });

@@ -243,7 +243,7 @@ export async function salvarMatrizInstagram(tenantId: string, dados: Record<stri
 export const RECURSOS_CONTA_INSTAGRAM = {
   mensagens_prontas: { coluna: 'mensagens_prontas_ativo', rotulo: 'Mensagens pré-definidas', disponivel: true, plano: null },
   fluxo_proposta: { coluna: 'fluxo_proposta_ativo', rotulo: 'Fluxo de geração de proposta', disponivel: true, plano: 'instagram_automacao_mes' },
-  atendimento_automatico: { coluna: 'atendimento_automatico_ativo', rotulo: 'Atendimento automático', disponivel: false, plano: 'instagram_automacao_mes' },
+  atendimento_automatico: { coluna: 'atendimento_automatico_ativo', rotulo: 'Atendimento automático', disponivel: true, plano: 'instagram_automacao_mes' },
 } as const;
 export type RecursoContaInstagram = keyof typeof RECURSOS_CONTA_INSTAGRAM;
 

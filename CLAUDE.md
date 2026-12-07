@@ -104,7 +104,8 @@ src/
     pesquisa.ts        tipos de pergunta, NPS/CSAT (classes, zonas), validação das respostas e a avaliação do Busca que sai
                        da resposta (avaliacaoDaPesquisa: média CSAT, depoimento autorizado; puro)
     whatsapp.ts        Cloud API da Meta: envio de template, número (DDI 55), parâmetros, assinatura do webhook
-    fluxoProposta.ts   fluxo de proposta do Instagram (puro, testado): catálogo de perguntas, ordem, validação, conversão p/ formulário
+    fluxoProposta.ts   fluxo de proposta do Instagram (puro, testado): catálogo de perguntas, ordem, validação, conversão p/ formulário, botões de resposta rápida
+    atendimentoAutomatico.ts  atendimento automático do Instagram (puro, testado): as 20 situações, decidirResposta (proteções), limparResposta
     tempoResposta.ts   opções do tempo de resposta (2–72 h), texto do perfil e momento do aviso de prazo (puro)
     cripto.ts          AES-256-GCM com chave derivada do JWT_SECRET (tokens OAuth do Google guardados cifrados)
     google.ts          OAuth do Google (state assinado + nonce), perfil, renovação de token e Calendar API (evento + Meet)
@@ -615,6 +616,7 @@ resposta, `ordem`, `nota`, `opcoes TEXT[]`, `texto`.
 | `033_busca_cidades` | 5.571 municípios com centroide (fonte kelvins/municipios-brasileiros, dados do IBGE) |
 | `034_busca_sem_pacotes` | cadastro do perfil em 6 etapas (sem pacotes nem preço): recalcula `etapa_concluida` (6 = publicado) e `completude` com os pesos novos |
 | `062_instagram_fluxo_proposta` | fluxo de geração de proposta no Direct: `instagram_fluxo_config` (perguntas, apresentação, abertura, encerramento por conta) e `instagram_fluxos` (estado por conversa, um em andamento; RLS), `mensagens.automatica`/`automacao`, `conversas.ig_apresentou_em`, `eventos.origem` aceita `instagram`, recurso `instagram_automacao_mes` (Profissional 1.000, Prime 5.000, Master/Completo sem limite) |
+| `063_instagram_atendimento_automatico` | atendimento automático no Direct: `instagram_atendimento_situacoes` (liga/desliga e abordagem por conta e situação) e `instagram_atendimento_log` (cada decisão; RLS), `mensagens.automacao_detalhe` |
 | `061_instagram_recursos_mensagens` | recursos por conta do Instagram (`mensagens_prontas_ativo`, `fluxo_proposta_ativo`, `atendimento_automatico_ativo`) e `instagram_mensagens_prontas` (título, texto ≤ 1.000, ordem, ativa; RLS) |
 | `060_instagram_varias_contas` | várias contas do Instagram por empresa (uma por unidade: `instagram_contas.espaco_id`), desligar sem apagar (`desconectado_em`, token NULL), matriz `instagram_acessos` (usuário × conta, `ver`/`gerenciar`; backfill: quem conectou + proprietários) e `conversas.ig_conta_id` (conversa única por empresa + conta + contato) |
 | `059_inbox_instagram` | Direct no Inbox: `conversas.canal`, `evento_id` opcional só no Instagram (CHECK), contato e janela (`ig_*`), índice único (empresa, contato), trigger que solta a conversa do Instagram ao excluir o evento; `mensagens.ig_mid`; `instagram_events.error`/`tentativas` |
@@ -1122,8 +1124,7 @@ situação. Salvar copia nome, documento, e-mail, telefone, logo e o texto do te
   e uma por conta (`/configuracoes/integracoes/instagram/<id>`, "@conta · Unidade"; conta desconectada continua com a
   aba). O card de cada conta tem as chaves **Recursos da conta** (`RECURSOS_CONTA_INSTAGRAM`, salvam na hora por
   `POST /api/integracoes/instagram/recursos`, só owner/admin): Mensagens pré-definidas, Fluxo de geração de proposta e
-  Atendimento automático (este aparece como "Em breve" até a próxima entrega; os automáticos exigem o recurso de plano
-  `instagram_automacao_mes`). Cada recurso ligado vira
+  Atendimento automático (os automáticos exigem o recurso de plano `instagram_automacao_mes`). Cada recurso ligado vira
   um card na aba da conta. **Mensagens pré-definidas** (`server/inbox/mensagensProntas.ts`,
   `components/instagram/MensagensProntas{Lista,Drawer}.astro`): título, texto até 1.000 caracteres com `{nome_cliente}`,
   `{empresa}` e `{unidade}`, ativa, ordem por arrastar (`PATCH /api/integracoes/instagram/mensagens/ordem?conta=`).
@@ -1133,21 +1134,39 @@ situação. Salvar copia nome, documento, e-mail, telefone, logo e o texto do te
   `server/inbox/fluxoProposta.ts`, card `components/instagram/FluxoPropostaConfig.astro`): na aba da conta,
   owner/admin escolhem quais perguntas obrigatórias do formulário de captação o fluxo faz (`CATALOGO_FLUXO`: nome,
   corporativo/social, ocasião, empresa, data, convidados, local, espaço, infraestrutura, verba, perfil do público,
-  formato, e-mail, WhatsApp), o texto e a ordem de cada uma, a apresentação, a abertura e o encerramento
+  formato, e-mail, WhatsApp), o texto e a ordem de cada uma, a abertura e o encerramento
   (`{empresa}`, `{nome_cliente}`); dependências entram sozinhas (`normalizarPerguntas`) e condições (`mostrarSe`) valem
   como no formulário. Começa quando a IA vê um pedido de orçamento numa conversa sem evento (`talvezIniciar`,
   confiança ≥ 0,75; não recomeça sozinha por 30 dias) ou por "Iniciar fluxo de proposta" no Inbox (quem gerencia).
   Uma pergunta por vez (as de escolha com opções numeradas, opções do cadastro e do formulário do Busca ou o ativo
-  mais antigo); resposta direta é entendida sem IA (`interpretarSimples`), o resto pela IA (`openAiJson`), sempre
+  mais antigo, e também como botões de resposta rápida quando são até 13: `botoesDaPergunta`, título sem parênteses
+  até 20 caracteres, payload `fp:<pergunta>:<n>`; o toque chega como `message.quick_reply.payload` e vale como a opção
+  N só para a pergunta atual, `respostaDoBotao`; no computador os botões não aparecem e vale a lista); resposta direta é entendida sem IA (`interpretarSimples`), o resto pela IA (`openAiJson`), sempre
   conferida por `validarValor`; não entendeu → pergunta de novo uma vez, depois "A definir"; "não sei" → "A definir";
-  o cliente pode cancelar; outro assunto → nada é enviado (a equipe responde). A equipe responde no meio sem pausar o
+  o cliente pode cancelar; outro assunto → o atendimento automático responde (se ligado e a situação valer) e a
+  pergunta atual é repetida; senão nada sai (a equipe responde). A equipe responde no meio sem pausar o
   fluxo e pode "Encerrar fluxo". As mensagens do cliente entram numa fila por conversa (`aoReceberMensagemInstagram`,
   chamada depois da gravação em `processarEventoDirect`, nunca lança). No fim: cliente pelo e-mail (ou o da conversa,
   ou novo), pedido com `briefingDoPedido` (mesma conversão do formulário, `paraRespostasFormulario`), `origem =
   'instagram'`, conversa ligada, timeline `instagram` com as respostas, aviso `novo_pedido` no WhatsApp e o
-  encerramento. **Mensagens automáticas** (`enviarAutomaticas`): só com a janela de 24 h aberta, nunca com HUMAN_AGENT,
-  a 1ª da conversa precedida da apresentação, gravadas com `automatica = true` (selo "Automática" no Inbox) e
-  contadas no limite mensal `instagram_automacao_mes` (`CONTAGEM_SQL`); ligar o recurso sem o plano → `ErroPlano`.
+  encerramento. **Mensagens automáticas** (`server/inbox/automaticas.ts`, `enviarAutomaticas`): só com a janela de
+  24 h aberta, nunca com HUMAN_AGENT, a 1ª da conversa precedida da apresentação (card "Apresentação automática" na
+  aba da conta, aparece com o fluxo ou o atendimento ligado; guardada em `instagram_fluxo_config.apresentacao`),
+  gravadas com `automatica = true`, `automacao` (`fluxo_proposta`/`atendimento`) e `automacao_detalhe` (situação) —
+  selo "Automática · Fluxo de proposta" ou "Automática · <situação>" no Inbox — e contadas no limite mensal
+  `instagram_automacao_mes` (`CONTAGEM_SQL`); ligar o recurso sem o plano → `ErroPlano`.
+  **Atendimento automático** (migration 063; regras puras em `lib/atendimentoAutomatico.ts`, servidor em
+  `server/inbox/atendimentoAutomatico.ts`, card `components/instagram/AtendimentoAutomaticoConfig.astro`): 20 situações
+  (`SITUACOES`: saudação, pedido de orçamento, preço, disponibilidade, localização, capacidade, tipos de evento,
+  cardápio, restrições, bebidas, horário/contatos, visita, degustação, pagamento, estrutura, local externo, andamento,
+  reclamação, falar com atendente, agradecimento), cada uma com liga/desliga e abordagem editável
+  (`instagram_atendimento_situacoes`; sem linha = desligada com a sugerida). Para cada mensagem de texto do cliente
+  (`atenderMensagem`, na mesma fila do fluxo): proteções que dispensam a IA (no máximo 5 respostas por conversa por
+  hora, limite do plano) → classificação pela IA (últimas 8 mensagens das 24 h, situação ou "nenhuma" + confiança) →
+  `decidirResposta` (situação ligada, confiança ≥ 0,75, janela aberta) → resposta pela IA só com a abordagem (sem
+  inventar, até 600 caracteres) → `enviarAutomaticas`. Sem fluxo em andamento, "Pedido de orçamento" com o fluxo
+  ligado começa o fluxo (`talvezIniciar`); com o atendimento desligado (ou sem situação ligada) vale o fluxo como antes.
+  Cada decisão vai para `instagram_atendimento_log` ("Últimas decisões" no card: situação, confiança, resposta, motivo).
   Webhook `/api/webhooks/instagram`: grava em `instagram_events` (id = conta + tipo + mid) e, depois do 200, processa os
   novos (`processarPendentesInstagram`, `server/inbox/instagram.ts`); o que falha fica com `error`/`tentativas` e o
   agendador tenta de novo a cada 10 min (até 5 vezes). Loga uma vez por processo qual chave assinou o webhook

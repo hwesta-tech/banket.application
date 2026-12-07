@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  botoesDaPergunta,
+  respostaDoBotao,
+  tituloBotao,
   interpretarSimples,
   normalizarPerguntas,
   paraRespostasFormulario,
@@ -157,5 +160,38 @@ describe('paraRespostasFormulario', () => {
   it('resumo mostra "A definir"', () => {
     const perguntas = normalizarPerguntas([{ chave: 'data' }, { chave: 'convidados' }]);
     expect(resumoFluxo(perguntas, { data: { valor: null, rotulo: 'A definir' } })).toEqual([{ chave: 'data', rotulo: 'Data do evento', valor: 'A definir' }]);
+  });
+});
+
+describe('botões de resposta rápida', () => {
+  it('título curto sem parênteses e com até 20 caracteres', () => {
+    expect(tituloBotao('Corporativo (empresa)')).toBe('Corporativo');
+    expect(tituloBotao('Social (casamento, aniversário, festa)')).toBe('Social');
+    expect(tituloBotao('Unidade Jardim Botânico Sul')).toBe('Unidade Jardim Botâ…');
+    expect(tituloBotao('Unidade Jardim Botânico Sul').length).toBe(20);
+  });
+
+  it('uma por opção, com a pergunta e o número no payload', () => {
+    expect(botoesDaPergunta({ chave: 'natureza', texto: 'Tipo?' }, OPCOES.natureza!)).toEqual([
+      { titulo: 'Corporativo', payload: 'fp:natureza:1' },
+      { titulo: 'Social', payload: 'fp:natureza:2' },
+    ]);
+  });
+
+  it('sem opções ou com mais de 13: só a lista numerada', () => {
+    expect(botoesDaPergunta({ chave: 'data', texto: 'Data?' }, [])).toEqual([]);
+    const muitas = Array.from({ length: 14 }, (_, i) => ({ valor: `v${i}`, rotulo: `Opção ${i}` }));
+    expect(botoesDaPergunta({ chave: 'espaco', texto: 'Qual?' }, muitas)).toEqual([]);
+  });
+
+  it('o toque vale só para a pergunta do botão', () => {
+    expect(respostaDoBotao('fp:natureza:2', 'natureza')).toBe('2');
+    expect(respostaDoBotao('fp:natureza:2', 'local_tipo')).toBeNull();
+    expect(respostaDoBotao('qualquer', 'natureza')).toBeNull();
+    expect(respostaDoBotao(null, 'natureza')).toBeNull();
+  });
+
+  it('o número do botão é entendido como a opção', () => {
+    expect(interpretarSimples('opcao', respostaDoBotao('fp:natureza:2', 'natureza')!, OPCOES.natureza!, HOJE)).toBe('B2C');
   });
 });

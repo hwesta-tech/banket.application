@@ -1,0 +1,33 @@
+---
+// Apresentação automática de uma conta do Instagram (card na aba da conta, com o fluxo de proposta ou o atendimento
+// automático ligado): vai antes da 1ª mensagem automática de cada conversa. Posta com _action=apresentacao.
+import Button from '../ui/Button.astro';
+import { LIMITE_APRESENTACAO } from '../../server/inbox/automaticas';
+
+interface Props {
+  apresentacao: string;
+}
+
+const { apresentacao } = Astro.props;
+---
+
+<form method="post" data-form-sujo>
+  <input type="hidden" name="_action" value="apresentacao" />
+  <div class="field">
+    <label for="ap-texto">Apresentação<span class="obrigatorio">*</span></label>
+    <textarea id="ap-texto" name="apresentacao" rows="2" required maxlength={LIMITE_APRESENTACAO}>{apresentacao}</textarea>
+    <span class="field-hint">
+      Vai antes da 1ª mensagem automática de cada conversa (do fluxo de proposta ou do atendimento automático): o cliente
+      precisa saber que fala com um atendimento automático. Variáveis: <code>{'{empresa}'}</code> e <code>{'{nome_cliente}'}</code>.
+    </span>
+  </div>
+  <div class="ap-salvar">
+    <Button type="submit" variant="primary" icon="check" data-carregando="Salvando…">Salvar apresentação</Button>
+  </div>
+</form>
+
+<style>
+  .ap-salvar {
+    margin-top: var(--space-4);
+  }
+</style>
