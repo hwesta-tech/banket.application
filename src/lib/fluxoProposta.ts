@@ -150,6 +150,8 @@ export function textoParaEnviar(p: PerguntaFluxo, opcoes: OpcaoFluxo[]): string 
 /** Botões de resposta rápida do Instagram: até 13, com título de até 20 caracteres (não aparecem no computador). */
 export const MAX_BOTOES = 13;
 export const LIMITE_TITULO_BOTAO = 20;
+/** Texto do button template (Instagram): até 640 caracteres. */
+export const LIMITE_TEXTO_TEMPLATE = 640;
 
 export interface BotaoResposta {
   titulo: string;
@@ -169,6 +171,27 @@ export function tituloBotao(rotulo: string): string {
 export function botoesDaPergunta(p: PerguntaFluxo, opcoes: OpcaoFluxo[]): BotaoResposta[] {
   if (!opcoes.length || opcoes.length > MAX_BOTOES) return [];
   return opcoes.map((o, i) => ({ titulo: tituloBotao(o.rotulo), payload: `fp:${p.chave}:${i + 1}` }));
+}
+
+/** Até 3 opções: button template (card com os botões, sem a lista no texto). */
+export const MAX_BOTOES_TEMPLATE = 3;
+
+/**
+ * A mensagem de uma pergunta: até 3 opções → button template (o texto é só a pergunta; o card mostra os botões);
+ * de 4 a 13 → respostas rápidas com a lista numerada no texto (os botões não aparecem no computador); mais de 13 ou
+ * sem opções → só o texto (com a lista, se houver opções).
+ */
+export function mensagemDaPergunta(
+  p: PerguntaFluxo,
+  opcoes: OpcaoFluxo[],
+  prefixo = ''
+): { texto: string; botoes: { tipo: 'template' | 'rapida'; itens: BotaoResposta[] } | null } {
+  const itens = botoesDaPergunta(p, opcoes);
+  const comPrefixo = (t: string) => (prefixo ? `${prefixo} ${t}` : t);
+  if (itens.length && itens.length <= MAX_BOTOES_TEMPLATE && comPrefixo(p.texto).length <= LIMITE_TEXTO_TEMPLATE) {
+    return { texto: comPrefixo(p.texto), botoes: { tipo: 'template', itens } };
+  }
+  return { texto: comPrefixo(textoParaEnviar(p, opcoes)), botoes: itens.length ? { tipo: 'rapida', itens } : null };
 }
 
 /** Toque num botão do fluxo: o número da opção, se o botão é da pergunta `chave` (botão antigo de outra pergunta não vale). */

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   botoesDaPergunta,
+  mensagemDaPergunta,
   respostaDoBotao,
   tituloBotao,
   interpretarSimples,
@@ -193,5 +194,27 @@ describe('botões de resposta rápida', () => {
 
   it('o número do botão é entendido como a opção', () => {
     expect(interpretarSimples('opcao', respostaDoBotao('fp:natureza:2', 'natureza')!, OPCOES.natureza!, HOJE)).toBe('B2C');
+  });
+});
+
+describe('mensagemDaPergunta', () => {
+  it('até 3 opções: button template, só com a pergunta no texto', () => {
+    expect(mensagemDaPergunta({ chave: 'natureza', texto: 'Corporativo ou social?' }, OPCOES.natureza!)).toEqual({
+      texto: 'Corporativo ou social?',
+      botoes: { tipo: 'template', itens: [{ titulo: 'Corporativo', payload: 'fp:natureza:1' }, { titulo: 'Social', payload: 'fp:natureza:2' }] },
+    });
+  });
+
+  it('de 4 a 13: respostas rápidas com a lista numerada', () => {
+    const quatro = Array.from({ length: 4 }, (_, i) => ({ valor: `v${i}`, rotulo: `Opção ${i + 1}` }));
+    const r = mensagemDaPergunta({ chave: 'ocasiao', texto: 'Qual?' }, quatro);
+    expect(r.botoes?.tipo).toBe('rapida');
+    expect(r.botoes?.itens).toHaveLength(4);
+    expect(r.texto).toBe('Qual?\n1. Opção 1\n2. Opção 2\n3. Opção 3\n4. Opção 4');
+  });
+
+  it('prefixo de "não entendi" e pergunta sem opções', () => {
+    expect(mensagemDaPergunta({ chave: 'natureza', texto: 'Tipo?' }, OPCOES.natureza!, 'Desculpe.').texto).toBe('Desculpe. Tipo?');
+    expect(mensagemDaPergunta({ chave: 'data', texto: 'Data?' }, [])).toEqual({ texto: 'Data?', botoes: null });
   });
 });

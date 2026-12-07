@@ -133,9 +133,12 @@ export async function perfilInstagram(token: string): Promise<PerfilInstagram> {
   return { user_id: userId, username: s(j.username), name: s(j.name), profile_picture_url: s(j.profile_picture_url) };
 }
 
-/** Inscreve a conta no webhook da app (mensagens do Direct). */
+/** Campos do webhook por conta: mensagens do Direct e toques nos botões do button template (postbacks). */
+export const CAMPOS_WEBHOOK = 'messages,messaging_postbacks';
+
+/** Inscreve a conta no webhook da app (idempotente). */
 export async function inscreverWebhook(token: string): Promise<void> {
-  const p = new URLSearchParams({ subscribed_fields: 'messages', access_token: token });
+  const p = new URLSearchParams({ subscribed_fields: CAMPOS_WEBHOOK, access_token: token });
   await lerResposta(await fetch(`${GRAPH}/${versao()}/me/subscribed_apps?${p}`, { method: 'POST', signal: comPrazo() }));
 }
 
@@ -183,16 +186,37 @@ export async function perfilContatoInstagram(token: string, igsid: string): Prom
  * Envia um texto no Direct. `humano` = resposta fora das 24 h (até 7 dias), com a tag HUMAN_AGENT: só pode ser
  * escrita por uma pessoa da equipe, nunca automática. Devolve o id da mensagem (o mesmo do eco no webhook).
  */
+/** Botões de uma mensagem: button template (card com 1 a 3 botões; o toque volta como postback) ou respostas rápidas (até 13). */
+export interface BotoesInstagram {
+  tipo: 'template' | 'rapida';
+  itens: { titulo: string; payload: string }[];
+}
+
+/** Texto do button template: até 640 caracteres. */
+export const LIMITE_TEXTO_TEMPLATE = 640;
+
 export async function enviarMensagemInstagram(
   token: string,
   igsid: string,
   texto: string,
   humano: boolean,
-  /** Respostas rápidas (botões sob a mensagem; até 13, título de até 20 caracteres) */
-  botoes: { titulo: string; payload: string }[] = []
+  botoes: BotoesInstagram | null = null
 ): Promise<{ mid: string | null }> {
-  const message: Record<string, unknown> = { text: texto };
-  if (botoes.length) message.quick_replies = botoes.slice(0, 13).map((b) => ({ content_type: 'text', title: b.titulo, payload: b.payload }));
+  let message: Record<string, unknown> = { text: texto };
+  if (botoes?.itens.length && botoes.tipo === 'template') {
+    message = {
+      attachment: {
+        type: 'template',
+        payload: {
+          template_type: 'button',
+          text: texto.slice(0, LIMITE_TEXTO_TEMPLATE),
+          buttons: botoes.itens.slice(0, 3).map((b) => ({ type: 'postback', title: b.titulo, payload: b.payload })),
+        },
+      },
+    };
+  } else if (botoes?.itens.length) {
+    message.quick_replies = botoes.itens.slice(0, 13).map((b) => ({ content_type: 'text', title: b.titulo, payload: b.payload }));
+  }
   const corpo: Record<string, unknown> = { recipient: { id: igsid }, message };
   if (humano) Object.assign(corpo, { messaging_type: 'MESSAGE_TAG', tag: 'HUMAN_AGENT' });
   const r = await fetch(`${GRAPH}/${versao()}/me/messages`, {

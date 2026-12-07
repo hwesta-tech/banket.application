@@ -7,7 +7,14 @@ import { z } from 'zod';
 import { withTenant, type Db } from '../../lib/db';
 import type { SessionUser } from '../../lib/auth';
 import { limite } from '../../lib/planos/gating';
-import { ErroInstagram, LIMITE_TEXTO_INSTAGRAM, enviarMensagemInstagram, janelaInstagram } from '../../lib/instagram';
+import {
+  ErroInstagram,
+  LIMITE_TEXTO_INSTAGRAM,
+  enviarMensagemInstagram,
+  inscreverWebhook,
+  janelaInstagram,
+  type BotoesInstagram,
+} from '../../lib/instagram';
 import { perguntasPadrao } from '../../lib/fluxoProposta';
 import { tokenDaConta } from '../instagram';
 import { trecho } from '../conversas';
@@ -66,6 +73,19 @@ export async function salvarApresentacao(db: Db, user: SessionUser, contaId: str
   );
 }
 
+// Contas conectadas antes do button template só tinham o campo "messages": inscreve de novo (idempotente), uma vez
+// por conta em cada processo, antes do 1º template — sem isso o toque no botão não chega
+const inscritas = new Set<string>();
+async function garantirPostbacks(token: string, igContaId: string): Promise<void> {
+  if (inscritas.has(igContaId)) return;
+  try {
+    await inscreverWebhook(token);
+    inscritas.add(igContaId);
+  } catch (err) {
+    console.warn('[instagram] inscrição em messaging_postbacks:', err instanceof Error ? err.message : err);
+  }
+}
+
 /** Mensagens automáticas enviadas no mês (para o limite do plano). */
 export async function usoAutomacaoNoMes(db: Db): Promise<number> {
   return Number((await db.query<{ n: number }>(CONTAGEM_SQL[RECURSO_PLANO])).rows[0]?.n ?? 0);
@@ -81,8 +101,8 @@ export async function enviarAutomaticas(
   textos: string[],
   automacao: Automacao,
   nomeInformado?: string | null,
-  /** Botões de resposta rápida, na última mensagem */
-  botoes: { titulo: string; payload: string }[] = []
+  /** Botões (button template ou respostas rápidas), na última mensagem */
+  botoes: BotoesInstagram | null = null
 ): Promise<ResultadoEnvio> {
   const ctx = await withTenant(tenantId, async (db) => {
     const { rows } = await db.query<{
@@ -114,11 +134,15 @@ export async function enviarAutomaticas(
   const max = await limite(tenantId, RECURSO_PLANO);
   if (ctx.uso + mensagens.length > max) return 'limite';
 
+  if (botoes?.tipo === 'template') await garantirPostbacks(ctx.acesso.token, ctx.ig_conta_id!);
   for (const [i, texto] of mensagens.entries()) {
     const corpo = texto.slice(0, LIMITE_TEXTO_INSTAGRAM);
+    const comBotoes = i === mensagens.length - 1 ? botoes : null;
+    // No Inbox, a mensagem mostra também os botões que o cliente viu
+    const gravado = comBotoes?.itens.length ? `${corpo}\n[Botões: ${comBotoes.itens.map((b) => b.titulo).join(' · ')}]` : corpo;
     let mid: string | null;
     try {
-      ({ mid } = await enviarMensagemInstagram(ctx.acesso.token, ctx.ig_contato_id!, corpo, false, i === mensagens.length - 1 ? botoes : []));
+      ({ mid } = await enviarMensagemInstagram(ctx.acesso.token, ctx.ig_contato_id!, corpo, false, comBotoes));
     } catch (err) {
       console.error('[instagram] mensagem automática recusada:', err instanceof ErroInstagram ? err.message : err);
       return 'erro';
@@ -127,15 +151,15 @@ export async function enviarAutomaticas(
       await db.query(
         `INSERT INTO mensagens (tenant_id, conversa_id, direcao, de, texto, ig_mid, status, status_em, automatica, automacao, automacao_detalhe)
          VALUES ($1, $2, 'saida', 'Atendimento automático', $3, $4, 'enviada', now(), true, $5, $6)
-         ON CONFLICT (ig_mid) WHERE ig_mid IS NOT NULL DO UPDATE SET de = EXCLUDED.de, automatica = true, automacao = EXCLUDED.automacao,
-           automacao_detalhe = EXCLUDED.automacao_detalhe`,
-        [tenantId, conversaId, corpo, mid, automacao.tipo, automacao.detalhe ?? null]
+         ON CONFLICT (ig_mid) WHERE ig_mid IS NOT NULL DO UPDATE SET de = EXCLUDED.de, texto = EXCLUDED.texto, automatica = true,
+           automacao = EXCLUDED.automacao, automacao_detalhe = EXCLUDED.automacao_detalhe`,
+        [tenantId, conversaId, gravado, mid, automacao.tipo, automacao.detalhe ?? null]
       );
       await db.query(
         `UPDATE conversas SET ultima_mensagem_em = now(), ultima_direcao = 'saida', ultimo_trecho = $2,
                 ig_apresentou_em = COALESCE(ig_apresentou_em, now()), updated_at = now()
           WHERE id = $1`,
-        [conversaId, trecho(corpo, null)]
+        [conversaId, trecho(gravado, null)]
       );
     });
   }

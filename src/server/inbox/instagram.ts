@@ -64,6 +64,18 @@ export interface EventoDirect {
     is_unsupported?: boolean;
     attachments?: AnexoMeta[];
   };
+  /** Toque num botão do button template */
+  postback?: { mid?: string; title?: string; payload?: string };
+}
+
+/**
+ * O toque num botão do button template entra como uma mensagem do cliente com o título do botão (e o payload, como
+ * numa resposta rápida). O mid do postback pode repetir o da mensagem do botão: o gravado leva o horário do toque.
+ */
+function postbackComoMensagem(ev: EventoDirect): EventoDirect {
+  const pb = ev.postback;
+  if (ev.message || !pb?.mid) return ev;
+  return { ...ev, message: { mid: `pb:${pb.mid}:${ev.timestamp ?? ev.time ?? ''}`.slice(0, 200), text: pb.title ?? '', quick_reply: pb.payload ? { payload: pb.payload } : undefined } };
 }
 
 /** Nome que aparece na conversa: @usuario, nome ou um rótulo genérico. */
@@ -99,7 +111,8 @@ async function anexosDaMensagem(tenantId: string, contato: string, anexos: Anexo
 }
 
 /** Processa um evento do webhook. 'ignorado' = nada a fazer (leitura, reação, conta desconhecida). */
-export async function processarEventoDirect(ev: EventoDirect): Promise<'ok' | 'ignorado'> {
+export async function processarEventoDirect(evento: EventoDirect): Promise<'ok' | 'ignorado'> {
+  const ev = postbackComoMensagem(evento);
   const m = ev.message;
   const conta = String(ev.conta ?? '');
   if (!m?.mid || !conta) return 'ignorado';

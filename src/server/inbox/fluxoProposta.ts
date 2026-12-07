@@ -31,10 +31,8 @@ import {
   progressoFluxo,
   proximaPergunta,
   resumoFluxo,
-  textoParaEnviar,
-  botoesDaPergunta,
+  mensagemDaPergunta,
   respostaDoBotao,
-  type BotaoResposta,
   validarValor,
   type ChaveFluxo,
   type OpcaoFluxo,
@@ -281,11 +279,11 @@ export async function iniciarFluxo(
     );
     if (!novo[0]) throw new UserError('O fluxo de proposta já está em andamento nesta conversa.');
     const textos = [config.mensagem_inicio];
-    let botoes: BotaoResposta[] = [];
+    let botoes: ReturnType<typeof mensagemDaPergunta>['botoes'] = null;
     if (proxima) {
-      const opc = opcoesDaPergunta(proxima.chave, opcoes, respostas);
-      textos.push(textoParaEnviar(proxima, opc));
-      botoes = botoesDaPergunta(proxima, opc);
+      const msg = mensagemDaPergunta(proxima, opcoesDaPergunta(proxima.chave, opcoes, respostas));
+      textos.push(msg.texto);
+      botoes = msg.botoes;
     }
     return { id: novo[0].id, textos, botoes, respostas, completo: !proxima };
   });
@@ -570,7 +568,8 @@ async function responderNoFluxo(tenantId: string, fluxoId: string, mensagem: str
       respostas[atual.chave] = { valor: v.valor, rotulo: v.rotulo };
     } else if (f.tentativas < 1) {
       const ok = await atualizar('UPDATE instagram_fluxos SET tentativas = tentativas + 1, updated_at = now()', []);
-      if (ok) await enviarAutomaticas(tenantId, f.conversa_id, [`${MENSAGEM_NAO_ENTENDI} ${textoParaEnviar(atual, opc)}`], FLUXO, f.respostas.nome?.valor, botoesDaPergunta(atual, opc));
+      const msg = mensagemDaPergunta(atual, opc, MENSAGEM_NAO_ENTENDI);
+      if (ok) await enviarAutomaticas(tenantId, f.conversa_id, [msg.texto], FLUXO, f.respostas.nome?.valor, msg.botoes);
       return;
     } else {
       respostas[atual.chave] = { valor: null, rotulo: A_DEFINIR };
@@ -584,8 +583,8 @@ async function responderNoFluxo(tenantId: string, fluxoId: string, mensagem: str
   ]);
   if (!ok) return;
   if (!proxima) return concluirFluxo(tenantId, f.id);
-  const opcProxima = opcoesDaPergunta(proxima.chave, opcoes, respostas);
-  const envio = await enviarAutomaticas(tenantId, f.conversa_id, [textoParaEnviar(proxima, opcProxima)], FLUXO, respostas.nome?.valor, botoesDaPergunta(proxima, opcProxima));
+  const msgProxima = mensagemDaPergunta(proxima, opcoesDaPergunta(proxima.chave, opcoes, respostas));
+  const envio = await enviarAutomaticas(tenantId, f.conversa_id, [msgProxima.texto], FLUXO, respostas.nome?.valor, msgProxima.botoes);
   if (envio === 'limite') {
     await withTenant(tenantId, (db) =>
       db.query(
@@ -652,8 +651,8 @@ async function repetirPerguntaAtual(tenantId: string, fluxoId: string): Promise<
   const { f, opcoes } = ctx;
   const atual = f.perguntas.find((p) => p.chave === f.pergunta_atual);
   if (!atual) return;
-  const opc = opcoesDaPergunta(atual.chave, opcoes, f.respostas);
-  const envio = await enviarAutomaticas(tenantId, f.conversa_id, [textoParaEnviar(atual, opc)], FLUXO, f.respostas.nome?.valor, botoesDaPergunta(atual, opc));
+  const msg = mensagemDaPergunta(atual, opcoesDaPergunta(atual.chave, opcoes, f.respostas));
+  const envio = await enviarAutomaticas(tenantId, f.conversa_id, [msg.texto], FLUXO, f.respostas.nome?.valor, msg.botoes);
   if (envio !== 'ok') console.warn('[instagram] pergunta do fluxo não repetida:', envio);
 }
 

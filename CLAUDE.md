@@ -1139,9 +1139,14 @@ situação. Salvar copia nome, documento, e-mail, telefone, logo e o texto do te
   como no formulário. Começa quando a IA vê um pedido de orçamento numa conversa sem evento (`talvezIniciar`,
   confiança ≥ 0,75; não recomeça sozinha por 30 dias) ou por "Iniciar fluxo de proposta" no Inbox (quem gerencia).
   Uma pergunta por vez (as de escolha com opções numeradas, opções do cadastro e do formulário do Busca ou o ativo
-  mais antigo, e também como botões de resposta rápida quando são até 13: `botoesDaPergunta`, título sem parênteses
-  até 20 caracteres, payload `fp:<pergunta>:<n>`; o toque chega como `message.quick_reply.payload` e vale como a opção
-  N só para a pergunta atual, `respostaDoBotao`; no computador os botões não aparecem e vale a lista); resposta direta é entendida sem IA (`interpretarSimples`), o resto pela IA (`openAiJson`), sempre
+  mais antigo; `mensagemDaPergunta`): até 3 opções → **button template** (card com os botões, texto só com a pergunta;
+  o toque chega como evento `postback`, que `processarEventoDirect` grava como mensagem do cliente com o título do
+  botão e `ig_mid` `pb:<mid>:<horário>`); de 4 a 13 → respostas rápidas (quick replies) com a lista numerada no texto
+  (não aparecem no computador); mais de 13 → só a lista. Botões: título sem parênteses até 20 caracteres
+  (`tituloBotao`), payload `fp:<pergunta>:<n>`, que vale como a opção N só para a pergunta atual (`respostaDoBotao`).
+  O webhook da conta precisa do campo `messaging_postbacks` (`CAMPOS_WEBHOOK`; contas antigas são reinscritas antes do
+  1º template, `garantirPostbacks`) e a app da Meta precisa desse campo assinado no produto Webhooks › Instagram.
+  A mensagem gravada no Inbox leva a linha "[Botões: A · B]"; resposta direta é entendida sem IA (`interpretarSimples`), o resto pela IA (`openAiJson`), sempre
   conferida por `validarValor`; não entendeu → pergunta de novo uma vez, depois "A definir"; "não sei" → "A definir";
   o cliente pode cancelar; outro assunto → o atendimento automático responde (se ligado e a situação valer) e a
   pergunta atual é repetida; senão nada sai (a equipe responde). A equipe responde no meio sem pausar o

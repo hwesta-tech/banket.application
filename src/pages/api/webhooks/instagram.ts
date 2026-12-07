@@ -29,7 +29,7 @@ export const GET: APIRoute = async ({ url }) => {
 interface EntradaMeta {
   id?: string;
   time?: number;
-  messaging?: { message?: { mid?: string }; read?: { mid?: string }; reaction?: { mid?: string } }[];
+  messaging?: { message?: { mid?: string }; read?: { mid?: string }; reaction?: { mid?: string }; postback?: { mid?: string }; timestamp?: number }[];
   changes?: { field?: string; value?: { id?: string } }[];
 }
 
@@ -69,8 +69,10 @@ export const POST: APIRoute = async ({ request }) => {
   for (const e of payload.entry ?? []) {
     const conta = String(e.id ?? '?');
     for (const m of e.messaging ?? []) {
-      const tipo = m.message ? 'message' : m.read ? 'read' : m.reaction ? 'reaction' : 'messaging';
-      const id = idDoItem(conta, tipo, m, m.message?.mid ?? m.read?.mid ?? m.reaction?.mid);
+      const tipo = m.message ? 'message' : m.read ? 'read' : m.reaction ? 'reaction' : m.postback ? 'postback' : 'messaging';
+      // Postback: o mid pode ser o da mensagem do botão (o mesmo em vários toques), então entra o horário do toque
+      const mid = m.postback ? (m.postback.mid ? `${m.postback.mid}:${m.timestamp ?? ''}` : undefined) : (m.message?.mid ?? m.read?.mid ?? m.reaction?.mid);
+      const id = idDoItem(conta, tipo, m, mid);
       await gravar(id, { conta, time: e.time, ...m }, novos);
     }
     for (const c of e.changes ?? []) {
