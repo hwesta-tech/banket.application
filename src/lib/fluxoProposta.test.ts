@@ -1,0 +1,161 @@
+import { describe, expect, it } from 'vitest';
+import {
+  interpretarSimples,
+  normalizarPerguntas,
+  paraRespostasFormulario,
+  perguntasPadrao,
+  progressoFluxo,
+  proximaPergunta,
+  resumoFluxo,
+  textoParaEnviar,
+  validarValor,
+  type OpcoesFluxo,
+  type RespostasFluxo,
+} from './fluxoProposta';
+
+const HOJE = '2026-12-07';
+const OPCOES: OpcoesFluxo = {
+  natureza: [
+    { valor: 'B2B', rotulo: 'Corporativo' },
+    { valor: 'B2C', rotulo: 'Social' },
+  ],
+  ocasioesPorNatureza: { B2C: [{ valor: 'oc-casamento', rotulo: 'Casamento' }], B2B: [] },
+  local: [
+    { valor: 'espaco_proprio', rotulo: 'Nosso espaço' },
+    { valor: 'externo', rotulo: 'Local externo' },
+  ],
+  espacos: [{ valor: 'esp-1', rotulo: 'Unidade Centro' }],
+  budget: [
+    { valor: 'B2C:Até R$ 10.000', rotulo: 'Até R$ 10.000' },
+    { valor: 'B2B:Até R$ 5.000', rotulo: 'Até R$ 5.000' },
+  ],
+};
+
+describe('normalizarPerguntas', () => {
+  it('descarta chaves desconhecidas e repetidas e usa o texto padrão quando vazio', () => {
+    const r = normalizarPerguntas([{ chave: 'data', texto: '' }, { chave: 'xyz' }, { chave: 'data', texto: 'outra' }]);
+    expect(r).toEqual([{ chave: 'data', texto: 'Qual é a data do evento?' }]);
+  });
+
+  it('inclui a dependência antes de quem depende dela, com o texto escolhido', () => {
+    const r = normalizarPerguntas([{ chave: 'ocasiao' }, { chave: 'espaco' }, { chave: 'natureza', texto: 'Empresa ou festa?' }]);
+    expect(r.map((p) => p.chave)).toEqual(['natureza', 'ocasiao', 'local_tipo', 'espaco']);
+    expect(r[0].texto).toBe('Empresa ou festa?');
+  });
+
+  it('padrão já vem com as dependências em ordem', () => {
+    expect(normalizarPerguntas(perguntasPadrao())).toEqual(perguntasPadrao());
+  });
+});
+
+describe('proximaPergunta e progresso', () => {
+  const perguntas = normalizarPerguntas([{ chave: 'natureza' }, { chave: 'ocasiao' }, { chave: 'empresa' }, { chave: 'local_tipo' }, { chave: 'espaco' }, { chave: 'data' }]);
+
+  it('segue a ordem e pula o que não se aplica', () => {
+    const r: RespostasFluxo = {};
+    expect(proximaPergunta(perguntas, r, OPCOES)?.chave).toBe('natureza');
+    r.natureza = { valor: 'B2C', rotulo: 'Social' };
+    expect(proximaPergunta(perguntas, r, OPCOES)?.chave).toBe('ocasiao');
+    r.ocasiao = { valor: 'oc-casamento', rotulo: 'Casamento' };
+    // empresa só no corporativo
+    expect(proximaPergunta(perguntas, r, OPCOES)?.chave).toBe('local_tipo');
+    r.local_tipo = { valor: 'externo', rotulo: 'Local externo' };
+    expect(proximaPergunta(perguntas, r, OPCOES)?.chave).toBe('data');
+    r.data = { valor: null, rotulo: 'A definir' };
+    expect(proximaPergunta(perguntas, r, OPCOES)).toBeNull();
+    expect(progressoFluxo(perguntas, r, OPCOES)).toEqual({ respondidas: 4, total: 4 });
+  });
+
+  it('ocasião some quando não há ocasiões para o tipo', () => {
+    const r: RespostasFluxo = { natureza: { valor: 'B2B', rotulo: 'Corporativo' } };
+    expect(proximaPergunta(perguntas, r, OPCOES)?.chave).toBe('empresa');
+  });
+
+  it('natureza "a definir" pula ocasião e empresa', () => {
+    const r: RespostasFluxo = { natureza: { valor: null, rotulo: 'A definir' } };
+    expect(proximaPergunta(perguntas, r, OPCOES)?.chave).toBe('local_tipo');
+  });
+});
+
+describe('interpretarSimples', () => {
+  const opc = OPCOES.local!;
+  it('opção pelo número ou pelo rótulo', () => {
+    expect(interpretarSimples('opcao', '2', opc, HOJE)).toBe('externo');
+    expect(interpretarSimples('opcao', 'nosso espaco', opc, HOJE)).toBe('espaco_proprio');
+    expect(interpretarSimples('opcao', '5', opc, HOJE)).toBeNull();
+    expect(interpretarSimples('opcao', 'não sei ainda', opc, HOJE)).toBeNull();
+  });
+
+  it('data sem ano vai para a próxima ocorrência', () => {
+    expect(interpretarSimples('data', '15/03', [], HOJE)).toBe('2027-03-15');
+    expect(interpretarSimples('data', '20/12', [], HOJE)).toBe('2026-12-20');
+    expect(interpretarSimples('data', 'dia 5/1/28', [], HOJE)).toBe('2028-01-05');
+    expect(interpretarSimples('data', 'em março', [], HOJE)).toBeNull();
+  });
+
+  it('número sozinho', () => {
+    expect(interpretarSimples('numero', '150', [], HOJE)).toBe('150');
+    expect(interpretarSimples('numero', 'uns 1.200 convidados', [], HOJE)).toBe('1200');
+    expect(interpretarSimples('numero', 'entre 100 e 150', [], HOJE)).toBeNull();
+  });
+
+  it('texto livre fica para a IA', () => {
+    expect(interpretarSimples('texto', 'Maria', [], HOJE)).toBeNull();
+  });
+});
+
+describe('validarValor', () => {
+  it('data passada ou inexistente é recusada', () => {
+    expect(validarValor('data', '2026-12-06', [], HOJE)).toEqual({ ok: false });
+    expect(validarValor('data', '2027-02-30', [], HOJE)).toEqual({ ok: false });
+    expect(validarValor('data', '2027-03-15', [], HOJE)).toEqual({ ok: true, valor: '2027-03-15', rotulo: '15/03/2027' });
+  });
+
+  it('telefone com DDD e formatação', () => {
+    expect(validarValor('telefone', '11912345678', [], HOJE)).toEqual({ ok: true, valor: '(11) 91234-5678', rotulo: '(11) 91234-5678' });
+    expect(validarValor('telefone', '+55 11 3123-4567', [], HOJE)).toEqual({ ok: true, valor: '(11) 3123-4567', rotulo: '(11) 3123-4567' });
+    expect(validarValor('telefone', '912345678', [], HOJE)).toEqual({ ok: false });
+  });
+
+  it('número, e-mail e opção', () => {
+    expect(validarValor('numero', '0', [], HOJE)).toEqual({ ok: false });
+    expect(validarValor('email', 'Maria@Exemplo.com', [], HOJE)).toEqual({ ok: true, valor: 'maria@exemplo.com', rotulo: 'maria@exemplo.com' });
+    expect(validarValor('opcao', 'outra', OPCOES.local!, HOJE)).toEqual({ ok: false });
+  });
+});
+
+describe('textoParaEnviar', () => {
+  it('lista numerada nas perguntas de opção', () => {
+    expect(textoParaEnviar({ chave: 'local_tipo', texto: 'Onde?' }, OPCOES.local!)).toBe('Onde?\n1. Nosso espaço\n2. Local externo');
+  });
+});
+
+describe('paraRespostasFormulario', () => {
+  it('usa as chaves do fluxo social', () => {
+    const r: RespostasFluxo = {
+      nome: { valor: 'Maria', rotulo: 'Maria' },
+      natureza: { valor: 'B2C', rotulo: 'Social' },
+      ocasiao: { valor: 'oc-casamento', rotulo: 'Casamento' },
+      data: { valor: '2027-03-15', rotulo: '15/03/2027' },
+      convidados: { valor: '150', rotulo: '150' },
+      budget: { valor: 'B2C:Até R$ 10.000', rotulo: 'Até R$ 10.000' },
+    };
+    const f = paraRespostasFormulario(r);
+    expect(f).toMatchObject({ nome: 'Maria', natureza: 'B2C', b2c_ocasiao: 'oc-casamento', b2c_data: '2027-03-15', b2c_adultos: '150', b2c_budget: 'Até R$ 10.000' });
+    expect(f).not.toHaveProperty('b2b_empresa');
+  });
+
+  it('usa as chaves do corporativo', () => {
+    const f = paraRespostasFormulario({
+      natureza: { valor: 'B2B', rotulo: 'Corporativo' },
+      empresa: { valor: 'ACME', rotulo: 'ACME' },
+      convidados: { valor: '80', rotulo: '80' },
+    });
+    expect(f).toMatchObject({ b2b_empresa: 'ACME', b2b_participantes: '80' });
+  });
+
+  it('resumo mostra "A definir"', () => {
+    const perguntas = normalizarPerguntas([{ chave: 'data' }, { chave: 'convidados' }]);
+    expect(resumoFluxo(perguntas, { data: { valor: null, rotulo: 'A definir' } })).toEqual([{ chave: 'data', rotulo: 'Data do evento', valor: 'A definir' }]);
+  });
+});

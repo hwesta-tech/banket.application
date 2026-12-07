@@ -5,6 +5,7 @@
 import { systemQuery, withTenant, type Db } from '../lib/db';
 import { cifrar, decifrar } from '../lib/cripto';
 import { UserError } from '../lib/forms';
+import { exigir } from '../lib/planos/gating';
 import {
   cancelarWebhook,
   inscreverWebhook,
@@ -240,9 +241,9 @@ export async function salvarMatrizInstagram(tenantId: string, dados: Record<stri
 // Recursos por conta (chaves do card da conta; cada uma ligada vira um card na aba da conta)
 // ---------------------------------------------------------------------------
 export const RECURSOS_CONTA_INSTAGRAM = {
-  mensagens_prontas: { coluna: 'mensagens_prontas_ativo', rotulo: 'Mensagens pré-definidas', disponivel: true },
-  fluxo_proposta: { coluna: 'fluxo_proposta_ativo', rotulo: 'Fluxo de geração de proposta', disponivel: false },
-  atendimento_automatico: { coluna: 'atendimento_automatico_ativo', rotulo: 'Atendimento automático', disponivel: false },
+  mensagens_prontas: { coluna: 'mensagens_prontas_ativo', rotulo: 'Mensagens pré-definidas', disponivel: true, plano: null },
+  fluxo_proposta: { coluna: 'fluxo_proposta_ativo', rotulo: 'Fluxo de geração de proposta', disponivel: true, plano: 'instagram_automacao_mes' },
+  atendimento_automatico: { coluna: 'atendimento_automatico_ativo', rotulo: 'Atendimento automático', disponivel: false, plano: 'instagram_automacao_mes' },
 } as const;
 export type RecursoContaInstagram = keyof typeof RECURSOS_CONTA_INSTAGRAM;
 
@@ -251,6 +252,7 @@ export async function alternarRecursoInstagram(tenantId: string, contaId: string
   const r = RECURSOS_CONTA_INSTAGRAM[recurso];
   if (!r) throw new UserError('Recurso desconhecido.');
   if (!r.disponivel && ativo) throw new UserError(`${r.rotulo} ainda não está disponível.`);
+  if (ativo && r.plano) await exigir(tenantId, r.plano, 'Mensagens automáticas no Instagram');
   await withTenant(tenantId, async (db) => {
     const res = await db.query(`UPDATE instagram_contas SET ${r.coluna} = $2, updated_at = now() WHERE id = $1`, [contaId, ativo]);
     if (!res.rowCount) throw new UserError('Conta não encontrada.');

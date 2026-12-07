@@ -328,6 +328,73 @@
   max-width: 320px;
 }
 
+/* Fluxo de proposta do Instagram (andamento, respostas e botões) */
+.conv-fluxo {
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+
+.conv-fluxo[data-fluxo-estado='em_andamento'] {
+  border-color: var(--border-accent);
+  background: var(--bg-accent-subtle);
+}
+
+.conv-fluxo-topo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.conv-fluxo-topo > .icon,
+.conv-fluxo-topo > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--text-accent);
+}
+
+.conv-fluxo-topo p {
+  flex: 1;
+  min-width: 220px;
+  margin: 0;
+  color: var(--text-body);
+}
+
+.conv-fluxo-topo strong {
+  font-weight: var(--fw-medium);
+  color: var(--text-heading);
+}
+
+.conv-fluxo-meta {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--text-secondary);
+  font-size: var(--fs-13);
+}
+
+.conv-fluxo-respostas {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--space-2) var(--space-4);
+  margin: var(--space-3) 0 0;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.conv-fluxo-respostas dt {
+  color: var(--text-muted);
+  font-size: var(--fs-12);
+}
+
+.conv-fluxo-respostas dd {
+  margin: 0;
+  color: var(--text-body);
+  overflow-wrap: anywhere;
+}
+
 .mensagem-imagens {
   display: flex;
   flex-wrap: wrap;

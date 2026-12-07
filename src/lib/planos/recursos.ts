@@ -51,6 +51,7 @@ export const RECURSOS: Recurso[] = [
   { slug: 'email_modelos', rotulo: 'Modelos de e-mail', descricao: 'Modelos ativos.', tipo: 'limite', grupo: 'limites', unidade: 'modelos' },
   { slug: 'estoque_itens', rotulo: 'Itens em estoque', descricao: 'Itens ativos.', tipo: 'limite', grupo: 'limites', unidade: 'itens' },
   { slug: 'ia_analises_mes', rotulo: 'Análises de IA por mês', descricao: 'Negociação e orçamentos somadas.', tipo: 'limite', grupo: 'limites', unidade: 'análises' },
+  { slug: 'instagram_automacao_mes', rotulo: 'Mensagens automáticas no Instagram por mês', descricao: 'Fluxo de proposta e atendimento automático no Direct.', tipo: 'limite', grupo: 'limites', unidade: 'mensagens' },
   { slug: 'ia_fundos_mes', rotulo: 'Fundos de template por IA por mês', descricao: 'Imagens geradas.', tipo: 'limite', grupo: 'limites', unidade: 'imagens' },
   // Banket Busca
   { slug: 'busca', rotulo: 'Banket Busca', descricao: 'Perfil público no marketplace e pedidos de orçamento.', tipo: 'booleano', grupo: 'busca' },

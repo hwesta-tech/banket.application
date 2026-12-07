@@ -1,0 +1,191 @@
+---
+// Configuração do fluxo de geração de proposta de uma conta do Instagram (card na aba da conta): perguntas do
+// formulário de captação que o fluxo faz (liga/desliga, texto e ordem), a apresentação automática, a abertura e o
+// encerramento. Posta na própria página com _action=fluxo_config.
+import Button from '../ui/Button.astro';
+import Icon from '../ui/Icon.astro';
+import { CATALOGO_FLUXO, LIMITE_TEXTO_PERGUNTA, perguntaDoCatalogo } from '../../lib/fluxoProposta';
+import { LIMITE_TEXTO_INSTAGRAM } from '../../lib/instagram';
+import type { ConfigFluxo } from '../../server/inbox/fluxoProposta';
+
+interface Props {
+  config: ConfigFluxo;
+  /** Uso das mensagens automáticas no mês (null = sem limite) */
+  uso: { uso: number; limite: number } | null;
+  iaConfigurada: boolean;
+}
+
+const { config, uso, iaConfigurada } = Astro.props;
+const escolhidas = new Map(config.perguntas.map((p) => [p.chave, p.texto]));
+// Escolhidas na ordem configurada, depois as demais na ordem do catálogo
+const lista = [
+  ...config.perguntas.map((p) => ({ cat: perguntaDoCatalogo(p.chave)!, texto: p.texto, ligada: true })),
+  ...CATALOGO_FLUXO.filter((c) => !escolhidas.has(c.chave)).map((c) => ({ cat: c, texto: c.texto, ligada: false })),
+];
+const condicao = (chave: string) => {
+  const c = perguntaDoCatalogo(chave);
+  if (c?.mostrarSe?.valor === 'B2B') return 'Só no corporativo';
+  if (c?.mostrarSe?.valor === 'espaco_proprio') return 'Só no nosso espaço';
+  if (c?.mostrarSe?.valor === 'externo') return 'Só em local externo';
+  if (c?.depende === 'natureza') return 'Depende de corporativo ou social';
+  return null;
+};
+---
+
+<form method="post" class="fluxo-form" data-form-sujo data-fluxo-form>
+  <input type="hidden" name="_action" value="fluxo_config" />
+  <input type="hidden" name="ordem" value={lista.map((l) => l.cat.chave).join(',')} data-fluxo-ordem />
+
+  <div class="fluxo-como">
+    <p>
+      Quando um cliente pede orçamento no Direct, a IA começa o fluxo sozinha (ou alguém com Gerenciar usa
+      <strong>Iniciar fluxo de proposta</strong> na conversa). As perguntas vão uma por vez; resposta que não der para
+      entender é perguntada de novo uma vez e depois fica "a definir". No fim, o pedido entra no Painel de Propostas,
+      ligado à conversa, e você recebe o aviso de novo pedido.
+    </p>
+    <p class="field-hint">
+      Mensagens automáticas só saem até 24 h depois da última mensagem do cliente (regra do Instagram).
+      {uso && <> Neste mês: <strong class="tabular">{uso.uso.toLocaleString('pt-BR')} de {uso.limite.toLocaleString('pt-BR')}</strong> mensagens automáticas do plano.</>}
+    </p>
+    {!iaConfigurada && <p class="fluxo-aviso">A IA não está configurada no servidor: o fluxo só começa pelo botão e entende apenas respostas diretas.</p>}
+  </div>
+
+  <h4 class="fluxo-sub">Perguntas</h4>
+  <p class="field-hint">São as perguntas obrigatórias do formulário de captação. Ligue as que o fluxo deve fazer, ajuste o texto e a ordem. As de escolha vão com as opções numeradas (ocasiões e espaços vêm do seu cadastro).</p>
+  <ol class="fluxo-perguntas" data-fluxo-lista>
+    {lista.map(({ cat, texto, ligada }) => (
+      <li class:list={['fluxo-pergunta', { desligada: !ligada }]} data-chave={cat.chave}>
+        <div class="fluxo-pergunta-topo">
+          <label class="switch"><input type="checkbox" name={`incluir_${cat.chave}`} checked={ligada} data-fluxo-incluir />{cat.rotulo}</label>
+          {condicao(cat.chave) && <span class="tag tag-sm">{condicao(cat.chave)}</span>}
+          <span class="fluxo-mover">
+            <button type="button" class="row-action" data-mover="-1" aria-label={`Subir "${cat.rotulo}"`}><Icon name="chevron-up" size={16} /></button>
+            <button type="button" class="row-action" data-mover="1" aria-label={`Descer "${cat.rotulo}"`}><Icon name="chevron-down" size={16} /></button>
+          </span>
+        </div>
+        <label class="sr-only" for={`fp-${cat.chave}`}>Texto da pergunta "{cat.rotulo}"</label>
+        <input id={`fp-${cat.chave}`} class="control" name={`texto_${cat.chave}`} value={texto} maxlength={LIMITE_TEXTO_PERGUNTA} placeholder={cat.texto} />
+      </li>
+    ))}
+  </ol>
+
+  <h4 class="fluxo-sub">Mensagens</h4>
+  <div class="form-grid">
+    <div class="field span-2">
+      <label for="fp-apresentacao">Apresentação<span class="obrigatorio">*</span></label>
+      <textarea id="fp-apresentacao" name="apresentacao" rows="2" required maxlength="500">{config.apresentacao}</textarea>
+      <span class="field-hint">Vai antes da 1ª mensagem automática de cada conversa: o cliente precisa saber que fala com um atendimento automático.</span>
+    </div>
+    <div class="field span-2">
+      <label for="fp-inicio">Abertura do fluxo<span class="obrigatorio">*</span></label>
+      <textarea id="fp-inicio" name="mensagem_inicio" rows="3" required maxlength={LIMITE_TEXTO_INSTAGRAM}>{config.mensagem_inicio}</textarea>
+    </div>
+    <div class="field span-2">
+      <label for="fp-fim">Encerramento<span class="obrigatorio">*</span></label>
+      <textarea id="fp-fim" name="mensagem_fim" rows="3" required maxlength={LIMITE_TEXTO_INSTAGRAM}>{config.mensagem_fim}</textarea>
+      <span class="field-hint">Variáveis nas três mensagens: <code>{'{empresa}'}</code> e <code>{'{nome_cliente}'}</code>.</span>
+    </div>
+  </div>
+
+  <div class="fluxo-salvar">
+    <Button type="submit" variant="primary" icon="check" data-carregando="Salvando…">Salvar fluxo</Button>
+    {!config.salva && <span class="field-hint">Ainda com a configuração inicial.</span>}
+  </div>
+</form>
+
+<script>
+  document.querySelectorAll<HTMLFormElement>('[data-fluxo-form]').forEach((form) => {
+    const lista = form.querySelector<HTMLOListElement>('[data-fluxo-lista]')!;
+    const ordem = form.querySelector<HTMLInputElement>('[data-fluxo-ordem]')!;
+    const atualizar = () => {
+      ordem.value = [...lista.children].map((li) => (li as HTMLElement).dataset.chave).join(',');
+      form.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    lista.addEventListener('click', (ev) => {
+      const botao = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-mover]');
+      if (!botao) return;
+      const li = botao.closest('li')!;
+      const destino = botao.dataset.mover === '-1' ? li.previousElementSibling : li.nextElementSibling?.nextElementSibling ?? null;
+      if (botao.dataset.mover === '-1' && !destino) return;
+      if (botao.dataset.mover === '1' && !li.nextElementSibling) return;
+      lista.insertBefore(li, destino);
+      botao.focus();
+      atualizar();
+    });
+    lista.addEventListener('change', (ev) => {
+      const input = ev.target as HTMLInputElement;
+      if (input.matches('[data-fluxo-incluir]')) input.closest('li')!.classList.toggle('desligada', !input.checked);
+    });
+  });
+</script>
+
+<style>
+  .fluxo-como p {
+    margin: 0 0 var(--space-2);
+    color: var(--text-body);
+  }
+
+  .fluxo-aviso {
+    margin: var(--space-2) 0 0;
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-md);
+    background: var(--warning-bg);
+    border: 1px solid var(--warning-border);
+    color: var(--text-body);
+    font-size: var(--fs-13);
+  }
+
+  .fluxo-sub {
+    margin: var(--space-5) 0 var(--space-1);
+    font-size: var(--fs-14);
+    font-weight: var(--fw-medium);
+    color: var(--text-heading);
+  }
+
+  .fluxo-perguntas {
+    list-style: none;
+    margin: var(--space-3) 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .fluxo-pergunta {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+  }
+
+  .fluxo-pergunta.desligada {
+    background: var(--clay-25);
+  }
+
+  .fluxo-pergunta.desligada .control {
+    color: var(--text-muted);
+  }
+
+  .fluxo-pergunta-topo {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+  }
+
+  .fluxo-mover {
+    margin-left: auto;
+    display: inline-flex;
+    gap: var(--space-1);
+  }
+
+  .fluxo-salvar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    margin-top: var(--space-5);
+  }
+</style>

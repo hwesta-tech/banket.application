@@ -332,7 +332,7 @@ export interface EventoDetalhe extends Omit<EventoInput, 'cliente_novo'> {
   espaco_tipo: 'proprio' | 'terceiro' | null;
   valor_orcamento: number | null;
   tem_orcamento: boolean;
-  origem: 'manual' | 'formulario' | 'busca';
+  origem: 'manual' | 'formulario' | 'busca' | 'instagram';
   created_at: Date;
 }
 
@@ -451,7 +451,7 @@ export async function criarEvento(
   user: Pick<SessionUser, 'tenantId'> & { id: string | null },
   input: EventoInput,
   clienteNovo: ReturnType<typeof clienteNovoDoFormulario> | null,
-  origem: 'manual' | 'formulario' | 'busca' = 'manual'
+  origem: 'manual' | 'formulario' | 'busca' | 'instagram' = 'manual'
 ): Promise<string> {
   const clienteId = clienteNovo ? await salvarCliente(db, user.tenantId, null, clienteNovo) : input.cliente_id!;
   await validarReferencias(db, input, clienteId);
@@ -470,7 +470,7 @@ export async function criarEvento(
     db,
     { tenantId: user.tenantId, eventoId, usuarioId: origem === 'manual' ? user.id : null },
     origem === 'manual' ? 'criado' : 'formulario',
-    origem === 'busca' ? 'Pedido recebido pelo Banket Busca' : origem === 'formulario' ? 'Pedido recebido pelo formulário' : 'Evento cadastrado'
+    origem === 'busca' ? 'Pedido recebido pelo Banket Busca' : origem === 'instagram' ? 'Pedido recebido pelo Direct do Instagram' : origem === 'formulario' ? 'Pedido recebido pelo formulário' : 'Evento cadastrado'
   );
   return eventoId;
 }

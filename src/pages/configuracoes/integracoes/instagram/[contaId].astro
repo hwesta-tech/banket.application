@@ -1,7 +1,7 @@
 ---
 // Configurações › Integrações › aba de uma conta do Instagram (owner/admin): um card por recurso ligado na aba
-// "Contas e permissões" — hoje Mensagens pré-definidas; Fluxo de geração de proposta e Atendimento automático entram
-// nas próximas entregas. Conta desconectada continua com a aba (as mensagens ficam guardadas).
+// "Contas e permissões": Mensagens pré-definidas e Fluxo de geração de proposta (Atendimento automático entra na
+// próxima entrega). Conta desconectada continua com a aba (mensagens e configuração ficam guardadas).
 import AppLayout from '../../../../layouts/AppLayout.astro';
 import SectionCard from '../../../../components/ui/SectionCard.astro';
 import EstadoVazio from '../../../../components/ui/EstadoVazio.astro';
@@ -9,10 +9,15 @@ import Icon from '../../../../components/ui/Icon.astro';
 import IntegracoesAbas from '../../../../components/integracoes/IntegracoesAbas.astro';
 import MensagensProntasLista from '../../../../components/instagram/MensagensProntasLista.astro';
 import MensagensProntasDrawer from '../../../../components/instagram/MensagensProntasDrawer.astro';
+import FluxoPropostaConfig from '../../../../components/instagram/FluxoPropostaConfig.astro';
 import { handleFormPost } from '../../../../lib/actions';
+import { UserError } from '../../../../lib/forms';
 import { withTenant } from '../../../../lib/db';
 import { configSubmenuDoPlano } from '../../../../lib/nav';
-import { podeUsarEm } from '../../../../lib/planos/gating';
+import { podeUsarEm, usoDoLimite } from '../../../../lib/planos/gating';
+import { openAiConfigurada } from '../../../../lib/openai';
+import { CONTAGEM_SQL } from '../../../../server/planos';
+import { RECURSO_PLANO, carregarConfigFluxo, salvarConfigFluxo } from '../../../../server/inbox/fluxoProposta';
 import { contasInstagram } from '../../../../server/instagram';
 import { acaoMensagemPronta, listarMensagensProntas } from '../../../../server/inbox/mensagensProntas';
 
@@ -24,12 +29,23 @@ if (!conta) return Astro.redirect('/configuracoes/integracoes');
 
 if (Astro.request.method === 'POST') {
   return handleFormPost(Astro, async (data) => {
+    if (data._action === 'fluxo_config') {
+      if (!conta.fluxo_proposta_ativo) throw new UserError('Ligue "Fluxo de geração de proposta" na aba Contas e permissões.');
+      await withTenant(user.tenantId, (db) => salvarConfigFluxo(db, user, conta.id, data));
+      return 'Fluxo de proposta salvo.';
+    }
     if (!conta.mensagens_prontas_ativo) return 'Ligue "Mensagens pré-definidas" na aba Contas e permissões.';
     return withTenant(user.tenantId, (db) => acaoMensagemPronta(db, user, conta.id, data));
   });
 }
 
 const mensagens = conta.mensagens_prontas_ativo ? await withTenant(user.tenantId, (db) => listarMensagensProntas(db, conta.id)) : [];
+const fluxo = conta.fluxo_proposta_ativo
+  ? await withTenant(user.tenantId, async (db) => ({
+      config: await carregarConfigFluxo(db, conta.id),
+      uso: await usoDoLimite(db, user.tenantId, RECURSO_PLANO, CONTAGEM_SQL[RECURSO_PLANO]),
+    }))
+  : null;
 const temConfiguracoes = podeUsarEm(Astro.locals.plano, 'configuracoes');
 const rotulo = conta.username ? `@${conta.username}` : (conta.nome ?? 'Conta do Instagram');
 const nenhumRecurso = !conta.mensagens_prontas_ativo && !conta.fluxo_proposta_ativo && !conta.atendimento_automatico_ativo;
@@ -60,6 +76,11 @@ const nenhumRecurso = !conta.mensagens_prontas_ativo && !conta.fluxo_proposta_at
       {conta.mensagens_prontas_ativo && (
         <SectionCard title="Mensagens pré-definidas" icon="message-plus" description="Aparecem em “Inserir mensagem pronta” na resposta das conversas desta conta no Inbox. Quem tem Gerenciar nesta conta também pode editá-las pelo Inbox.">
           <MensagensProntasLista contaId={conta.id} mensagens={mensagens} />
+        </SectionCard>
+      )}
+      {fluxo && (
+        <SectionCard title="Fluxo de geração de proposta" icon="list-check" description="Perguntas feitas pelo Direct, uma por vez, para montar o pedido de orçamento sem ninguém da equipe precisar perguntar.">
+          <FluxoPropostaConfig config={fluxo.config} uso={fluxo.uso} iaConfigurada={openAiConfigurada()} />
         </SectionCard>
       )}
     </div>

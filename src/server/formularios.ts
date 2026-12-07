@@ -409,7 +409,7 @@ async function espacoEscolhido(db: Db, id: string | null): Promise<string | null
 }
 
 /** Converte as respostas do formulário no briefing do evento (campos sem coluna ficam só no snapshot). */
-async function briefingDoPedido(db: Db, r: Respostas, clienteId: string, resumo: RespostaResumo[]) {
+export async function briefingDoPedido(db: Db, r: Respostas, clienteId: string, resumo: RespostaResumo[]) {
   const b2b = r.natureza === 'B2B';
   const numero = (v: unknown) => (typeof v === 'string' && v ? Math.round(Number(v.replace(',', '.'))) : 0);
   const convidados = b2b ? numero(r.b2b_participantes) : numero(r.b2c_adultos) + numero(r.b2c_criancas);
@@ -455,6 +455,19 @@ async function briefingDoPedido(db: Db, r: Respostas, clienteId: string, resumo:
     staff_terceiros: staff > 0 ? `${staff} profissionais de terceiros` : '',
     comentario_cliente: comentario.join('\n\n'),
   });
+}
+
+/** Variáveis do aviso "novo pedido" no WhatsApp (cliente, evento, data, convidados, origem, tempo de resposta). */
+export async function variaveisAvisoPedido(db: Db, eventoId: string, origem: string): Promise<(string | number)[]> {
+  const { rows: [ev] } = await db.query<{ cliente: string | null; evento: string; data: string | null; convidados: number | null; horas: number | null }>(
+    `SELECT cl.nome AS cliente, coalesce(ce.nome, e.titulo) AS evento, to_char(e.data_evento, 'DD/MM/YYYY') AS data,
+            e.numero_convidados AS convidados, (SELECT tempo_resposta_horas FROM configuracoes_tenant) AS horas
+       FROM eventos e LEFT JOIN clientes cl ON cl.id = e.cliente_id LEFT JOIN categorias_evento ce ON ce.id = e.categoria_evento_id
+      WHERE e.id = $1`,
+    [eventoId]
+  );
+  return [ev?.cliente ?? 'Cliente', ev?.evento ?? 'Evento', ev?.data ?? 'a definir', ev?.convidados ?? 'a definir', origem,
+    rotuloTempo(ev?.horas ?? TEMPO_RESPOSTA_PADRAO)];
 }
 
 /** Pedido vindo do perfil público do Banket Busca: o perfil (unidade) que recebeu e o tipo de evento da busca. */
@@ -540,15 +553,7 @@ export async function receberResposta(formulario: FormularioPublico, dados: Reco
       aviso.pessoas = await destinatarios(db, formulario.tenantId);
     }
     // Dados do aviso no WhatsApp (enviado depois do commit)
-    const { rows: [ev] } = await db.query<{ cliente: string | null; evento: string; data: string | null; convidados: number | null; horas: number | null }>(
-      `SELECT cl.nome AS cliente, coalesce(ce.nome, e.titulo) AS evento, to_char(e.data_evento, 'DD/MM/YYYY') AS data,
-              e.numero_convidados AS convidados, (SELECT tempo_resposta_horas FROM configuracoes_tenant) AS horas
-         FROM eventos e LEFT JOIN clientes cl ON cl.id = e.cliente_id LEFT JOIN categorias_evento ce ON ce.id = e.categoria_evento_id
-        WHERE e.id = $1`,
-      [eventoId]
-    );
-    aviso.whatsapp = [ev?.cliente ?? 'Cliente', ev?.evento ?? 'Evento', ev?.data ?? 'a definir', ev?.convidados ?? 'a definir',
-      perfil ? 'Banket Busca' : `Formulário ${formulario.nome}`, rotuloTempo(ev?.horas ?? TEMPO_RESPOSTA_PADRAO)];
+    aviso.whatsapp = await variaveisAvisoPedido(db, eventoId, perfil ? 'Banket Busca' : `Formulário ${formulario.nome}`);
     return eventoId;
   }).then(async (eventoId) => {
     if (aviso.perfil) await avisarPedidoBusca(aviso.pessoas, aviso.perfil, eventoId, respostas);

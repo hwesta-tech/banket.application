@@ -5,6 +5,7 @@
 // VISIVEL e pode_gerenciar); o primeiro a responder vira o responsável.
 // Janela da Meta: resposta livre até 24 h da última mensagem do cliente; de 24 h a 7 dias só com a tag HUMAN_AGENT
 // (sempre escrita por uma pessoa: nada automático usa esta função); depois disso, só pelo app do Instagram.
+// Mensagens automáticas (fluxo de proposta) ficam em server/inbox/fluxoProposta.ts e só saem dentro das 24 h.
 // Idempotente: a mensagem é única pelo ig_mid (o eco do que a empresa enviou não duplica) e o aviso no WhatsApp tem
 // chave por mensagem, então o webhook e o agendador podem processar o mesmo evento sem efeito duplicado.
 import { randomUUID } from 'node:crypto';
@@ -25,6 +26,7 @@ import { tenantDaContaInstagram, tokenDaConta } from '../instagram';
 import { gerarTokenConversa, trecho, type AnexoMensagem, type ConversaDetalhe } from '../conversas';
 import { registrarTimeline } from '../timeline';
 import { avisarWhatsapp } from '../whatsapp';
+import { aoReceberMensagemInstagram } from './fluxoProposta';
 
 const LIMITE_ANEXO = 8 * 1024 * 1024;
 const MAX_TENTATIVAS = 5;
@@ -195,6 +197,8 @@ export async function processarEventoDirect(ev: EventoDirect): Promise<'ok' | 'i
       eventoId: gravada.eventoId,
       chave: `inbox:${gravada.mensagemId}`,
     });
+    // Fluxo de proposta (se ligado na conta): em segundo plano, em fila por conversa; nunca falha aqui
+    void aoReceberMensagemInstagram(tenantId, gravada.conversaId, m.text?.trim() || null);
   }
   return 'ok';
 }

@@ -533,6 +533,8 @@ export const CONTAGEM_SQL: Record<string, string> = {
   estoque_itens: 'SELECT count(*) AS n FROM estoque_itens WHERE ativo',
   ia_analises_mes: `SELECT count(*) AS n FROM ia_analises
                      WHERE created_at >= date_trunc('month', now() AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo'`,
+  instagram_automacao_mes: `SELECT count(*) AS n FROM mensagens
+                             WHERE automatica AND created_at >= date_trunc('month', now() AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo'`,
   ia_fundos_mes: `SELECT count(*) AS n FROM template_fundos_ia
                    WHERE created_at >= date_trunc('month', now() AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo'`,
 };

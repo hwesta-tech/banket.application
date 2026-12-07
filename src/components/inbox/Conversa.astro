@@ -9,6 +9,7 @@ import { fileUrl } from '../../lib/storage';
 import { ROTULOS_STATUS, type ConversaDetalhe } from '../../server/conversas';
 import { JANELA_HUMANA_MS, JANELA_PADRAO_MS, LIMITE_TEXTO_INSTAGRAM, janelaInstagram } from '../../lib/instagram';
 import type { ModeloPronto } from '../../server/emailModelos';
+import type { FluxoResumo } from '../../server/inbox/fluxoProposta';
 import '../../styles/inbox.css';
 
 // E-mail recebido no iframe isolado: sem imagens e estilos remotos, para abrir a mensagem não avisar o remetente
@@ -30,9 +31,13 @@ interface Props {
   prontas?: { id: string; titulo: string; texto: string }[];
   /** Instagram: link para editar as mensagens prontas da conta (quem pode editar) */
   editarProntas?: string | null;
+  /** Instagram: fluxo de proposta da conversa (em andamento ou o último) */
+  fluxo?: FluxoResumo | null;
+  /** Instagram: mostrar "Iniciar fluxo de proposta" */
+  iniciarFluxo?: boolean;
 }
 
-const { conversa: c, modelos, voltar, tenantId, compacto = false, eventos = [], prontas = [], editarProntas = null } = Astro.props;
+const { conversa: c, modelos, voltar, tenantId, compacto = false, eventos = [], prontas = [], editarProntas = null, fluxo = null, iniciarFluxo = false } = Astro.props;
 const instagram = c.canal === 'instagram';
 const nomeContato = c.ig_username ? `@${c.ig_username}` : (c.ig_nome ?? 'Contato do Instagram');
 const janela = instagram ? janelaInstagram(c.ig_ultima_entrada_em) : null;
@@ -143,6 +148,54 @@ const classeStatus: Record<string, string> = { entregue: 'badge-success', devolv
     )
   )}
 
+  {instagram && !compacto && (fluxo?.status === 'em_andamento' || iniciarFluxo || (fluxo && !c.evento_id)) && (
+    <div class="conv-fluxo" data-fluxo-estado={fluxo?.status ?? 'nenhum'}>
+      <div class="conv-fluxo-topo">
+        <Icon name="list-check" size={18} />
+        {fluxo?.status === 'em_andamento' ? (
+          <p>
+            <strong>Fluxo de proposta em andamento</strong>
+            {' · '}{fluxo.respondidas} de {fluxo.total} respondidas
+            {fluxo.pergunta_atual && <> · aguardando <em>{fluxo.pergunta_atual}</em></>}
+            <span class="conv-fluxo-meta">
+              {fluxo.iniciado_por === 'ia' ? 'Iniciado pela IA' : `Iniciado por ${fluxo.iniciado_por_nome ?? 'alguém da equipe'}`} em {dataHora(fluxo.created_at)}.
+              Você pode responder normalmente: o fluxo continua.
+            </span>
+          </p>
+        ) : fluxo ? (
+          <p>
+            <strong>{fluxo.status === 'concluido' ? 'Fluxo de proposta concluído' : 'Fluxo de proposta encerrado'}</strong>
+            {fluxo.motivo_fim && <> · {fluxo.motivo_fim}</>}
+            {fluxo.encerrado_em && <span class="conv-fluxo-meta">Em {dataHora(fluxo.encerrado_em)}.</span>}
+          </p>
+        ) : (
+          <p>
+            <strong>Fluxo de proposta</strong>
+            <span class="conv-fluxo-meta">Faça as perguntas do pedido de forma automática, uma por vez. No fim, o pedido é criado e ligado a esta conversa.</span>
+          </p>
+        )}
+        {gerencia && (fluxo?.status === 'em_andamento' ? (
+          <form method="post" action={`/inbox/${c.id}`}>
+            <input type="hidden" name="_action" value="encerrar_fluxo" />
+            <input type="hidden" name="_voltar" value={voltar} />
+            <Button type="submit" variant="secondary" size="sm" icon="x" data-confirm="Encerrar o fluxo de proposta?" data-confirm-texto="As próximas mensagens do cliente não recebem mais perguntas automáticas. Nada é enviado a ele.">Encerrar fluxo</Button>
+          </form>
+        ) : iniciarFluxo && (
+          <form method="post" action={`/inbox/${c.id}`}>
+            <input type="hidden" name="_action" value="iniciar_fluxo" />
+            <input type="hidden" name="_voltar" value={voltar} />
+            <Button type="submit" variant="secondary" size="sm" icon="sparkles" data-carregando="Enviando…">Iniciar fluxo de proposta</Button>
+          </form>
+        ))}
+      </div>
+      {fluxo && fluxo.respostas.length > 0 && (
+        <dl class="conv-fluxo-respostas">
+          {fluxo.respostas.map((r) => <div><dt>{r.rotulo}</dt><dd class:list={{ vazio: r.valor === 'A definir' }}>{r.valor}</dd></div>)}
+        </dl>
+      )}
+    </div>
+  )}
+
   {!instagram && !c.endereco_resposta && (
     <p class="conv-aviso">
       O recebimento de respostas no Banket não está configurado: as respostas do cliente vão para o e-mail de quem enviou.
@@ -161,6 +214,7 @@ const classeStatus: Record<string, string> = { entregue: 'badge-success', devolv
             <p class="mensagem-autor">
               {m.direcao === 'saida' ? (m.usuario_nome ?? m.de) : m.de}
               <span class="mensagem-quando">{dataHora(m.created_at)}</span>
+              {m.automatica && <span class="badge badge-info" title="Enviada pelo sistema (fluxo de proposta)">Automática</span>}
               {m.direcao === 'saida' && (
                 <span class:list={['badge', classeStatus[m.status]]} title={m.status_detalhe ?? undefined}>{ROTULOS_STATUS[m.status]}</span>
               )}

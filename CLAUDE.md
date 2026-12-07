@@ -104,6 +104,7 @@ src/
     pesquisa.ts        tipos de pergunta, NPS/CSAT (classes, zonas), validação das respostas e a avaliação do Busca que sai
                        da resposta (avaliacaoDaPesquisa: média CSAT, depoimento autorizado; puro)
     whatsapp.ts        Cloud API da Meta: envio de template, número (DDI 55), parâmetros, assinatura do webhook
+    fluxoProposta.ts   fluxo de proposta do Instagram (puro, testado): catálogo de perguntas, ordem, validação, conversão p/ formulário
     tempoResposta.ts   opções do tempo de resposta (2–72 h), texto do perfil e momento do aviso de prazo (puro)
     cripto.ts          AES-256-GCM com chave derivada do JWT_SECRET (tokens OAuth do Google guardados cifrados)
     google.ts          OAuth do Google (state assinado + nonce), perfil, renovação de token e Calendar API (evento + Meet)
@@ -365,7 +366,7 @@ CHECK: precisa ser por evento, proporcional ou ter mínimo.
 casa), `local_nome` (espelho do nome do espaço, ou texto livre em "Outro local"), `endereco`, `infraestrutura`, `verba_total`,
 `verba_por_pessoa`, `verba_faixa` (faixa escolhida no formulário de captação, "Até R$ 5.000"; aparece como verba estimada quando não há valor; migration 051), `forma_pagamento`, `qualificacao` (`alta | media | baixa`), `responsavel_nome/email/whatsapp`,
 `convite_experiencia`, `estilo_principal`, `estilo_secundario`, `bebidas_alcoolicas`, `bebidas_sem_alcool`,
-`restricoes TEXT[]`, `compliance TEXT[]`, `staff_terceiros`, `comentario_cliente`, `origem` (`manual | formulario`),
+`restricoes TEXT[]`, `compliance TEXT[]`, `staff_terceiros`, `comentario_cliente`, `origem` (`manual | formulario | busca | instagram`),
 `criado_por`.
 
 **`evento_checklist`** — `item`, `status` (`pendente | agendado | enviado | concluido`), `prazo`, `ordem`.
@@ -458,7 +459,7 @@ sequencial por ano, lock consultivo na geração), `titulo`, `modelo_nome`, `cor
 **`conversas`** — `canal` (`email | instagram`, migration 059). E-mail: uma por (evento, usuário dono), `evento_id`
 obrigatório (CHECK `conversas_evento_por_canal`). Instagram: uma por pessoa e conta da empresa (`ig_conta_id` = conta que recebeu, `ig_contato_id` = IGSID; migration 060),
 `evento_id` opcional (excluir o evento só solta a conversa, trigger `eventos_soltar_conversas_instagram`), `ig_username`,
-`ig_nome`, `ig_foto_url`, `ig_perfil_em`, `ig_ultima_entrada_em` (janela de resposta). Comuns: `evento_id` (CASCADE), `cliente_id`, `usuario_id` (quem enviou a
+`ig_nome`, `ig_foto_url`, `ig_perfil_em`, `ig_ultima_entrada_em` (janela de resposta), `ig_apresentou_em` (já recebeu a apresentação automática). Comuns: `evento_id` (CASCADE), `cliente_id`, `usuario_id` (quem enviou a
 proposta ou iniciou; owner/admin veem todas, usuário comum só as suas), `assunto`, `token` (UNIQUE: endereço de resposta
 `r-<token>@RESEND_INBOUND_DOMAIN`), `participantes TEXT[]` (e-mails do cliente), `ultima_mensagem_em`, `ultima_direcao`,
 `ultimo_trecho`, `nao_lidas`, `arquivada`.
@@ -466,7 +467,7 @@ proposta ou iniciou; owner/admin veem todas, usuário comum só as suas), `assun
 saídas), `de`, `para TEXT[]`, `cc TEXT[]`, `assunto`, `texto`, `html` (recebido, já sem script/handlers), `message_id`,
 `in_reply_to`, `referencias TEXT[]`, `resend_id` (UNIQUE parcial), `status` (`enviada | entregue | devolvida | falhou |
 recebida`), `status_em`, `status_detalhe`, `anexos JSONB` (`[{nome, tipo, tamanho, path|null}]`), `lida_em`, `ig_mid` (id
-da mensagem no Instagram, UNIQUE parcial: o eco do que a empresa enviou não duplica).
+da mensagem no Instagram, UNIQUE parcial: o eco do que a empresa enviou não duplica), `automatica` + `automacao` (enviada pelo sistema, ex.: `fluxo_proposta`; selo "Automática" e contagem do plano).
 **`resend_events`** — eventos do webhook do Resend (`id` = svix-id, `type`, `payload`, `received_at`, `processed_at`,
 `error`); RLS forçado sem política: só a conexão de sistema. Idempotência e reprocessamento dos pendentes.
 
@@ -613,6 +614,7 @@ resposta, `ordem`, `nota`, `opcoes TEXT[]`, `texto`.
 | `032_busca` | tabelas do Banket Busca, extensões de geolocalização e texto, `eventos.origem` com `busca` |
 | `033_busca_cidades` | 5.571 municípios com centroide (fonte kelvins/municipios-brasileiros, dados do IBGE) |
 | `034_busca_sem_pacotes` | cadastro do perfil em 6 etapas (sem pacotes nem preço): recalcula `etapa_concluida` (6 = publicado) e `completude` com os pesos novos |
+| `062_instagram_fluxo_proposta` | fluxo de geração de proposta no Direct: `instagram_fluxo_config` (perguntas, apresentação, abertura, encerramento por conta) e `instagram_fluxos` (estado por conversa, um em andamento; RLS), `mensagens.automatica`/`automacao`, `conversas.ig_apresentou_em`, `eventos.origem` aceita `instagram`, recurso `instagram_automacao_mes` (Profissional 1.000, Prime 5.000, Master/Completo sem limite) |
 | `061_instagram_recursos_mensagens` | recursos por conta do Instagram (`mensagens_prontas_ativo`, `fluxo_proposta_ativo`, `atendimento_automatico_ativo`) e `instagram_mensagens_prontas` (título, texto ≤ 1.000, ordem, ativa; RLS) |
 | `060_instagram_varias_contas` | várias contas do Instagram por empresa (uma por unidade: `instagram_contas.espaco_id`), desligar sem apagar (`desconectado_em`, token NULL), matriz `instagram_acessos` (usuário × conta, `ver`/`gerenciar`; backfill: quem conectou + proprietários) e `conversas.ig_conta_id` (conversa única por empresa + conta + contato) |
 | `059_inbox_instagram` | Direct no Inbox: `conversas.canal`, `evento_id` opcional só no Instagram (CHECK), contato e janela (`ig_*`), índice único (empresa, contato), trigger que solta a conversa do Instagram ao excluir o evento; `mensagens.ig_mid`; `instagram_events.error`/`tentativas` |
@@ -1120,12 +1122,32 @@ situação. Salvar copia nome, documento, e-mail, telefone, logo e o texto do te
   e uma por conta (`/configuracoes/integracoes/instagram/<id>`, "@conta · Unidade"; conta desconectada continua com a
   aba). O card de cada conta tem as chaves **Recursos da conta** (`RECURSOS_CONTA_INSTAGRAM`, salvam na hora por
   `POST /api/integracoes/instagram/recursos`, só owner/admin): Mensagens pré-definidas, Fluxo de geração de proposta e
-  Atendimento automático (os dois últimos aparecem como "Em breve" até as próximas entregas). Cada recurso ligado vira
+  Atendimento automático (este aparece como "Em breve" até a próxima entrega; os automáticos exigem o recurso de plano
+  `instagram_automacao_mes`). Cada recurso ligado vira
   um card na aba da conta. **Mensagens pré-definidas** (`server/inbox/mensagensProntas.ts`,
   `components/instagram/MensagensProntas{Lista,Drawer}.astro`): título, texto até 1.000 caracteres com `{nome_cliente}`,
   `{empresa}` e `{unidade}`, ativa, ordem por arrastar (`PATCH /api/integracoes/instagram/mensagens/ordem?conta=`).
   Editam owner/admin (aba da conta) e quem tem Gerenciar na conta (`/inbox/mensagens-prontas`, botão "Mensagens prontas"
   no Inbox). Na resposta do Direct, "Inserir mensagem pronta" acrescenta o texto com as variáveis aplicadas.
+  **Fluxo de geração de proposta** (migration 062; regras puras em `lib/fluxoProposta.ts`, servidor em
+  `server/inbox/fluxoProposta.ts`, card `components/instagram/FluxoPropostaConfig.astro`): na aba da conta,
+  owner/admin escolhem quais perguntas obrigatórias do formulário de captação o fluxo faz (`CATALOGO_FLUXO`: nome,
+  corporativo/social, ocasião, empresa, data, convidados, local, espaço, infraestrutura, verba, perfil do público,
+  formato, e-mail, WhatsApp), o texto e a ordem de cada uma, a apresentação, a abertura e o encerramento
+  (`{empresa}`, `{nome_cliente}`); dependências entram sozinhas (`normalizarPerguntas`) e condições (`mostrarSe`) valem
+  como no formulário. Começa quando a IA vê um pedido de orçamento numa conversa sem evento (`talvezIniciar`,
+  confiança ≥ 0,75; não recomeça sozinha por 30 dias) ou por "Iniciar fluxo de proposta" no Inbox (quem gerencia).
+  Uma pergunta por vez (as de escolha com opções numeradas, opções do cadastro e do formulário do Busca ou o ativo
+  mais antigo); resposta direta é entendida sem IA (`interpretarSimples`), o resto pela IA (`openAiJson`), sempre
+  conferida por `validarValor`; não entendeu → pergunta de novo uma vez, depois "A definir"; "não sei" → "A definir";
+  o cliente pode cancelar; outro assunto → nada é enviado (a equipe responde). A equipe responde no meio sem pausar o
+  fluxo e pode "Encerrar fluxo". As mensagens do cliente entram numa fila por conversa (`aoReceberMensagemInstagram`,
+  chamada depois da gravação em `processarEventoDirect`, nunca lança). No fim: cliente pelo e-mail (ou o da conversa,
+  ou novo), pedido com `briefingDoPedido` (mesma conversão do formulário, `paraRespostasFormulario`), `origem =
+  'instagram'`, conversa ligada, timeline `instagram` com as respostas, aviso `novo_pedido` no WhatsApp e o
+  encerramento. **Mensagens automáticas** (`enviarAutomaticas`): só com a janela de 24 h aberta, nunca com HUMAN_AGENT,
+  a 1ª da conversa precedida da apresentação, gravadas com `automatica = true` (selo "Automática" no Inbox) e
+  contadas no limite mensal `instagram_automacao_mes` (`CONTAGEM_SQL`); ligar o recurso sem o plano → `ErroPlano`.
   Webhook `/api/webhooks/instagram`: grava em `instagram_events` (id = conta + tipo + mid) e, depois do 200, processa os
   novos (`processarPendentesInstagram`, `server/inbox/instagram.ts`); o que falha fica com `error`/`tentativas` e o
   agendador tenta de novo a cada 10 min (até 5 vezes). Loga uma vez por processo qual chave assinou o webhook
@@ -1243,6 +1265,7 @@ transacionais usam `emailLayout` (título, parágrafos, botão, rodapé); os do 
   | Modelos de e-mail | — | — | 10 | 20 | sem limite |
   | Itens de estoque | — | — | 200 | 1.000 | sem limite |
   | Análises de IA / fundos de proposta por IA (por mês) | — | — | 30 / — | 100 / 20 | sem limite |
+  | Mensagens automáticas no Instagram (por mês) | — | — | 1.000 | 5.000 | sem limite |
   | Fotos no Busca | 5 gerais | 30 em grupos | 30 em grupos | 60 em grupos | sem limite |
   | Tipos de evento / de serviço no Busca | 3 / 3 | 6 / 6 | 6 / 6 | 10 / 10 | sem limite |
   | Histórico | 3 meses | completo | completo | completo | completo |

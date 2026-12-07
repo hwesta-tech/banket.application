@@ -120,6 +120,8 @@ export interface Mensagem {
   anexos: AnexoMensagem[];
   lida_em: Date | null;
   created_at: Date;
+  /** Enviada pelo sistema (fluxo de proposta do Instagram) */
+  automatica: boolean;
 }
 
 export interface ConversaDetalhe extends ConversaResumo {
@@ -237,7 +239,7 @@ export async function carregarConversa(db: Db, user: SessionUser, id: string): P
   if (!c) throw new UserError('Conversa não encontrada.');
   const { rows: mensagens } = await db.query<Mensagem>(
     `SELECT m.id, m.direcao, m.usuario_id, u.nome AS usuario_nome, m.de, m.para, m.cc, m.assunto, m.texto, m.html,
-            m.message_id, m.status, m.status_em, m.status_detalhe, m.anexos, m.lida_em, m.created_at
+            m.message_id, m.status, m.status_em, m.status_detalhe, m.anexos, m.lida_em, m.created_at, m.automatica
        FROM mensagens m LEFT JOIN usuarios u ON u.id = m.usuario_id
       WHERE m.conversa_id = $1 ORDER BY m.created_at, m.id`,
     [id]
