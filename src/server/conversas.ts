@@ -1,7 +1,9 @@
-// Inbox: conversas por e-mail entre o usuário e o cliente, sempre ligadas a um evento.
-// Cada conversa tem um endereço de resposta próprio (r-<token>@<RESEND_INBOUND_DOMAIN>) usado como Reply-To;
+// Inbox: conversas entre a empresa e o cliente. Canal 'email': sempre ligada a um evento. Canal 'instagram' (Direct;
+// server/inbox/instagram.ts): uma por pessoa, pode ficar sem evento até "Criar pedido" / "Vincular a um evento".
+// Cada conversa de e-mail tem um endereço de resposta próprio (r-<token>@<RESEND_INBOUND_DOMAIN>) usado como Reply-To;
 // o que o cliente responde chega pelo webhook do Resend (server/inbox/receber.ts) e cai aqui como mensagem de entrada.
-// Permissões: owner/admin veem todas as conversas da empresa; usuário comum, só as suas (usuario_id).
+// Permissões: owner/admin veem todas as conversas da empresa; usuário comum, só as suas (usuario_id) e as do Instagram
+// ainda sem dono (quem responde primeiro vira o dono).
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { emSequencia, type Db } from '../lib/db';
@@ -66,9 +68,12 @@ export function trecho(texto: string | null, html: string | null): string | null
 // ---------------------------------------------------------------------------
 // Leitura
 // ---------------------------------------------------------------------------
+export type CanalConversa = 'email' | 'instagram';
+
 export interface ConversaResumo {
   id: string;
-  evento_id: string;
+  canal: CanalConversa;
+  evento_id: string | null;
   evento_titulo: string | null;
   cliente_id: string | null;
   cliente_nome: string | null;
@@ -82,6 +87,12 @@ export interface ConversaResumo {
   nao_lidas: number;
   arquivada: boolean;
   total_mensagens: number;
+  ig_contato_id: string | null;
+  ig_username: string | null;
+  ig_nome: string | null;
+  ig_foto_url: string | null;
+  /** Última mensagem do cliente no Direct (janela de 24 h / 7 dias para responder) */
+  ig_ultima_entrada_em: Date | null;
 }
 
 export interface Mensagem {
@@ -108,28 +119,30 @@ export interface ConversaDetalhe extends ConversaResumo {
   token: string;
   endereco_resposta: string | null;
   mensagens: Mensagem[];
-  evento: { id: string; titulo: string | null; responsavel_email: string | null; cliente_email: string | null };
+  evento: { id: string; titulo: string | null; responsavel_email: string | null; cliente_email: string | null } | null;
 }
 
 export interface FiltrosConversas {
-  filtro?: 'todas' | 'nao_lidas' | 'minhas';
+  filtro?: 'todas' | 'nao_lidas' | 'minhas' | 'instagram';
   busca?: string | null;
   usuarioId?: string | null;
   eventoId?: string | null;
   arquivadas?: boolean;
 }
 
-// Escopo de visibilidade: $1 = usuário é admin, $2 = id do usuário (os dois primeiros parâmetros de toda consulta)
-const VISIVEL = '($1::boolean OR c.usuario_id = $2::uuid)';
+// Escopo de visibilidade: $1 = usuário é admin, $2 = id do usuário (os dois primeiros parâmetros de toda consulta).
+// Conversa do Instagram sem dono fica visível a todos (é a fila de quem ainda não foi atendido).
+const VISIVEL = "($1::boolean OR c.usuario_id = $2::uuid OR (c.usuario_id IS NULL AND c.canal = 'instagram'))";
 const escopo = (user: SessionUser) => [isAdmin(user), user.id];
 
 const SELECT_RESUMO = `
-  SELECT c.id, c.evento_id, e.titulo AS evento_titulo, c.cliente_id, cl.nome AS cliente_nome,
+  SELECT c.id, c.canal, c.evento_id, e.titulo AS evento_titulo, c.cliente_id, cl.nome AS cliente_nome,
          c.usuario_id, u.nome AS usuario_nome, c.assunto, c.participantes, c.ultima_mensagem_em, c.ultima_direcao,
          c.ultimo_trecho, c.nao_lidas, c.arquivada,
-         (SELECT count(*) FROM mensagens m WHERE m.conversa_id = c.id) AS total_mensagens
+         (SELECT count(*) FROM mensagens m WHERE m.conversa_id = c.id) AS total_mensagens,
+         c.ig_contato_id, c.ig_username, c.ig_nome, c.ig_foto_url, c.ig_ultima_entrada_em
     FROM conversas c
-    JOIN eventos e ON e.id = c.evento_id
+    LEFT JOIN eventos e ON e.id = c.evento_id
     LEFT JOIN clientes cl ON cl.id = COALESCE(c.cliente_id, e.cliente_id)
     LEFT JOIN usuarios u ON u.id = c.usuario_id`;
 
@@ -141,11 +154,13 @@ export async function listarConversas(
 ): Promise<{ rows: ConversaResumo[]; total: number }> {
   const params: unknown[] = [...escopo(user), f.arquivadas ?? false, f.busca ?? null, f.usuarioId ?? null, f.eventoId ?? null];
   const where = `WHERE ${VISIVEL} AND c.arquivada = $3
-                   AND ($4::text IS NULL OR c.assunto ILIKE $4 OR e.titulo ILIKE $4 OR cl.nome ILIKE $4 OR array_to_string(c.participantes, ' ') ILIKE $4)
+                   AND ($4::text IS NULL OR c.assunto ILIKE $4 OR e.titulo ILIKE $4 OR cl.nome ILIKE $4 OR array_to_string(c.participantes, ' ') ILIKE $4
+                        OR c.ig_username ILIKE $4 OR c.ig_nome ILIKE $4)
                    AND ($5::uuid IS NULL OR c.usuario_id = $5)
                    AND ($6::uuid IS NULL OR c.evento_id = $6)
                    ${f.filtro === 'nao_lidas' ? 'AND c.nao_lidas > 0' : ''}
-                   ${f.filtro === 'minhas' ? 'AND c.usuario_id = $2::uuid' : ''}`;
+                   ${f.filtro === 'minhas' ? 'AND c.usuario_id = $2::uuid' : ''}
+                   ${f.filtro === 'instagram' ? "AND c.canal = 'instagram'" : ''}`;
   const [lista, count] = await emSequencia([
     () => db.query<ConversaResumo>(
       `${SELECT_RESUMO} ${where}
@@ -154,7 +169,7 @@ export async function listarConversas(
       [...params, page.pageSize, page.offset]
     ),
     () => db.query<{ total: number }>(
-      `SELECT count(*) AS total FROM conversas c JOIN eventos e ON e.id = c.evento_id
+      `SELECT count(*) AS total FROM conversas c LEFT JOIN eventos e ON e.id = c.evento_id
          LEFT JOIN clientes cl ON cl.id = COALESCE(c.cliente_id, e.cliente_id) ${where}`,
       params
     ),
@@ -201,7 +216,7 @@ export async function carregarConversa(db: Db, user: SessionUser, id: string): P
     token,
     endereco_resposta: enderecoResposta(token),
     mensagens,
-    evento: { id: c.evento_id, titulo: c.evento_titulo, responsavel_email, cliente_email },
+    evento: c.evento_id ? { id: c.evento_id, titulo: c.evento_titulo, responsavel_email, cliente_email } : null,
   };
 }
 
@@ -236,7 +251,7 @@ export async function obterOuCriarConversa(
   dados: { assunto: string; participantes: string[]; clienteId: string | null }
 ): Promise<ConversaAberta> {
   const { rows } = await db.query<{ id: string; token: string }>(
-    `SELECT id, token FROM conversas WHERE evento_id = $1 AND usuario_id = $2 ORDER BY created_at LIMIT 1 FOR UPDATE`,
+    `SELECT id, token FROM conversas WHERE evento_id = $1 AND usuario_id = $2 AND canal = 'email' ORDER BY created_at LIMIT 1 FOR UPDATE`,
     [eventoId, user.id]
   );
   if (rows[0]) return { ...rows[0], nova: false };
@@ -415,6 +430,11 @@ export async function responder(
   input: z.infer<typeof respostaSchema>
 ): Promise<{ delivered: boolean }> {
   const conversa = await carregarConversa(db, user, conversaId);
+  if (conversa.canal === 'instagram') {
+    const { responderInstagram } = await import('./inbox/instagram');
+    return responderInstagram(db, user, conversa, input.texto);
+  }
+  if (!conversa.evento_id) throw new UserError('Conversa sem evento.');
   const ultimaEntrada = [...conversa.mensagens].reverse().find((m) => m.direcao === 'entrada');
   const para = ultimaEntrada ? [enderecoPuro(ultimaEntrada.de)] : conversa.participantes;
   if (!para.length) throw new UserError('Esta conversa não tem destinatário.');

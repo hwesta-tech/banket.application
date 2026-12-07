@@ -6,6 +6,7 @@ import { handleFormPost } from '../../lib/actions';
 import { setFlash } from '../../lib/flash';
 import { UserError, userMessage } from '../../lib/forms';
 import { arquivarConversa, carregarConversa, marcarComoLida, modelosParaEvento, responder, respostaSchema } from '../../server/conversas';
+import { eventosParaVincular, vincularEvento } from '../../server/inbox/instagram';
 
 const user = Astro.locals.user;
 const id = Astro.params.id!;
@@ -20,6 +21,12 @@ if (Astro.request.method === 'POST') {
       await withTenant(user.tenantId, (db) => arquivarConversa(db, user, id, data._action === 'arquivar'));
       return { message: data._action === 'arquivar' ? 'Conversa arquivada.' : 'Conversa reaberta.', redirect: destino(data._voltar) };
     }
+    if (data._action === 'vincular' || data._action === 'desvincular') {
+      const eventoId = data._action === 'vincular' && typeof data.evento_id === 'string' && data.evento_id ? data.evento_id : null;
+      if (data._action === 'vincular' && !eventoId) throw new UserError('Escolha o evento.', 'evento_id');
+      await withTenant(user.tenantId, async (db) => vincularEvento(db, user, await carregarConversa(db, user, id), eventoId));
+      return { message: eventoId ? 'Conversa vinculada ao evento.' : 'Conversa desvinculada do evento.', redirect: destino(data._voltar) };
+    }
     const input = respostaSchema.parse(data);
     const r = await withTenant(user.tenantId, (db) => responder(db, user, id, input));
     return {
@@ -31,11 +38,17 @@ if (Astro.request.method === 'POST') {
 
 let conversa;
 let modelos;
+let eventos: { id: string; rotulo: string }[] = [];
 try {
-  ({ conversa, modelos } = await withTenant(user.tenantId, async (db) => {
+  ({ conversa, modelos, eventos } = await withTenant(user.tenantId, async (db) => {
     const conversa = await carregarConversa(db, user, id);
     if (conversa.nao_lidas > 0) await marcarComoLida(db, id);
-    return { conversa, modelos: await modelosParaEvento(db, conversa.evento_id) };
+    const instagram = conversa.canal === 'instagram';
+    return {
+      conversa,
+      modelos: !instagram && conversa.evento_id ? await modelosParaEvento(db, conversa.evento_id) : [],
+      eventos: instagram && !conversa.evento_id ? await eventosParaVincular(db) : [],
+    };
   }));
 } catch (err) {
   if (!(err instanceof UserError)) throw err;
@@ -46,7 +59,7 @@ try {
 
 <AppLayout title={conversa.assunto} heading={conversa.assunto} voltar={{ href: '/inbox', label: 'Inbox' }}>
   <div class="inbox-detalhe">
-    <Conversa conversa={conversa} modelos={modelos} voltar={propria} tenantId={user.tenantId} />
+    <Conversa conversa={conversa} modelos={modelos} voltar={propria} tenantId={user.tenantId} eventos={eventos} />
   </div>
 </AppLayout>
 

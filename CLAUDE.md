@@ -455,14 +455,18 @@ sequencial por ano, lock consultivo na geração), `titulo`, `modelo_nome`, `cor
 
 ### Inbox (conversas por e-mail)
 
-**`conversas`** — uma por (evento, usuário dono): `evento_id` (CASCADE), `cliente_id`, `usuario_id` (quem enviou a
+**`conversas`** — `canal` (`email | instagram`, migration 059). E-mail: uma por (evento, usuário dono), `evento_id`
+obrigatório (CHECK `conversas_evento_por_canal`). Instagram: uma por pessoa (`ig_contato_id` = IGSID, único por empresa),
+`evento_id` opcional (excluir o evento só solta a conversa, trigger `eventos_soltar_conversas_instagram`), `ig_username`,
+`ig_nome`, `ig_foto_url`, `ig_perfil_em`, `ig_ultima_entrada_em` (janela de resposta). Comuns: `evento_id` (CASCADE), `cliente_id`, `usuario_id` (quem enviou a
 proposta ou iniciou; owner/admin veem todas, usuário comum só as suas), `assunto`, `token` (UNIQUE: endereço de resposta
 `r-<token>@RESEND_INBOUND_DOMAIN`), `participantes TEXT[]` (e-mails do cliente), `ultima_mensagem_em`, `ultima_direcao`,
 `ultimo_trecho`, `nao_lidas`, `arquivada`.
 **`mensagens`** — cada e-mail: `conversa_id` (CASCADE), `direcao` (`entrada | saida`), `usuario_id` (remetente nas
 saídas), `de`, `para TEXT[]`, `cc TEXT[]`, `assunto`, `texto`, `html` (recebido, já sem script/handlers), `message_id`,
 `in_reply_to`, `referencias TEXT[]`, `resend_id` (UNIQUE parcial), `status` (`enviada | entregue | devolvida | falhou |
-recebida`), `status_em`, `status_detalhe`, `anexos JSONB` (`[{nome, tipo, tamanho, path|null}]`), `lida_em`.
+recebida`), `status_em`, `status_detalhe`, `anexos JSONB` (`[{nome, tipo, tamanho, path|null}]`), `lida_em`, `ig_mid` (id
+da mensagem no Instagram, UNIQUE parcial: o eco do que a empresa enviou não duplica).
 **`resend_events`** — eventos do webhook do Resend (`id` = svix-id, `type`, `payload`, `received_at`, `processed_at`,
 `error`); RLS forçado sem política: só a conexão de sistema. Idempotência e reprocessamento dos pendentes.
 
@@ -609,6 +613,7 @@ resposta, `ordem`, `nota`, `opcoes TEXT[]`, `texto`.
 | `032_busca` | tabelas do Banket Busca, extensões de geolocalização e texto, `eventos.origem` com `busca` |
 | `033_busca_cidades` | 5.571 municípios com centroide (fonte kelvins/municipios-brasileiros, dados do IBGE) |
 | `034_busca_sem_pacotes` | cadastro do perfil em 6 etapas (sem pacotes nem preço): recalcula `etapa_concluida` (6 = publicado) e `completude` com os pesos novos |
+| `059_inbox_instagram` | Direct no Inbox: `conversas.canal`, `evento_id` opcional só no Instagram (CHECK), contato e janela (`ig_*`), índice único (empresa, contato), trigger que solta a conversa do Instagram ao excluir o evento; `mensagens.ig_mid`; `instagram_events.error`/`tentativas` |
 | `058_instagram_contas` | `instagram_contas` (Instagram conectado pela empresa: conta, token cifrado de 60 dias, webhook; RLS) |
 | `057_instagram_events` | `instagram_events` (eventos do webhook do Instagram guardados brutos, idempotentes; só conexão de sistema) |
 | `056_busca_reivindicacao_conversao` | `busca_reivindicacoes.crm_card_id`/`crm_card_url` (card do pedido de assumir no Board de Conversão do Manager) |
@@ -840,12 +845,15 @@ sai pelo `MAIL_FROM` com Reply-To no e-mail do usuário); `In-Reply-To`/`Referen
 `anexos`), `enviado_em`/`enviado_para` na versão e `email_enviado` na timeline.
 
 ### Inbox — `/inbox`, `/inbox/:id`, `/eventos/:id/mensagens` (`server/conversas.ts`, `server/inbox/receber.ts`, `components/inbox/Conversa.astro`)
-- Conversas sempre ligadas a um evento: nascem no envio da proposta ou em "Nova mensagem" na aba Mensagens do evento.
+- Conversas de e-mail sempre ligadas a um evento: nascem no envio da proposta ou em "Nova mensagem" na aba Mensagens do
+  evento. Conversas do **Instagram** (Direct; ver Avisos no WhatsApp › Instagram) podem ficar sem evento ("Sem evento"
+  na lista, filtro "Instagram").
   Lista com busca, filtros todas / não lidas / minhas (admin), responsável (admin) e arquivadas; thread com as
   mensagens enviadas (status de entrega) e recebidas (texto; "Ver e-mail formatado" abre o HTML limpo num
   `<iframe sandbox>`), anexos (`/uploads/…`, sempre como download) e o form de resposta com "Inserir modelo".
 - **Permissões**: `owner`/`admin` veem e respondem todas as conversas da empresa; `usuario` só as suas (`usuario_id`).
-  Todas as consultas levam o fragmento `VISIVEL` (`isAdmin(user) OR usuario_id = user.id`); fora do escopo → UserError.
+  Todas as consultas levam o fragmento `VISIVEL` (`isAdmin(user) OR usuario_id = user.id`, mais as conversas do Instagram
+  ainda sem dono, visíveis a todos até alguém responder); fora do escopo → UserError.
 - **Recebimento** (Resend Receiving, GA; o produto "Inboxes" do Resend não é usado): o domínio `RESEND_INBOUND_DOMAIN`
   tem MX apontando para o Resend; `POST /api/webhooks/resend` verifica a assinatura Svix (`RESEND_WEBHOOK_SECRET`),
   registra o evento em `resend_events` (duplicado → 200) e processa: `email.received` → só se algum destinatário é do
@@ -1098,8 +1106,20 @@ situação. Salvar copia nome, documento, e-mail, telefone, logo e o texto do te
   usuário da sessão; troca o code pelo token de longa duração de 60 dias, lê o perfil e inscreve a conta no webhook
   `messages`) → `instagram_contas` (uma por empresa; `ig_user_id` único global, token cifrado). O agendador renova a cada
   6 h os tokens que vencem em até 15 dias; vencido = "conecte de novo". Desconectar apaga a linha e cancela a inscrição.
-  Webhook `/api/webhooks/instagram`: grava em `instagram_events` (id = conta + tipo + mid); o Direct no Inbox vem depois
-  (resposta após 24 h só humana, com a tag `HUMAN_AGENT`).
+  Webhook `/api/webhooks/instagram`: grava em `instagram_events` (id = conta + tipo + mid) e, depois do 200, processa os
+  novos (`processarPendentesInstagram`, `server/inbox/instagram.ts`); o que falha fica com `error`/`tentativas` e o
+  agendador tenta de novo a cada 10 min (até 5 vezes). Loga uma vez por processo qual chave assinou o webhook
+  (`INSTAGRAM_APP_SECRET` ou `INSTAGRAM_META_APP_SECRET`; diagnóstico temporário).
+  **Direct no Inbox** (migration 059): cada pessoa vira uma conversa `canal = 'instagram'` (perfil do contato pela Graph
+  API, renovado a cada 7 dias; imagens até 8 MB guardadas em `mensagens/instagram/<contato>/`, outros anexos viram um
+  texto "abra no Instagram"; mensagem apagada pelo cliente some daqui também; o eco do que a empresa manda pelo app do
+  Instagram entra como saída). Sem dono até alguém responder (quem responde vira o dono). Recebida = não lidas + 1,
+  aviso `inbox` no WhatsApp e, com evento, timeline `instagram`. **Resposta** (`responderInstagram`, até 1.000
+  caracteres): até 24 h da última mensagem do cliente sai normal; de 24 h a 7 dias com `MESSAGE_TAG`/`HUMAN_AGENT`
+  (sempre escrita pela equipe; nada automático usa a Send API); depois disso o form fica bloqueado. **Criar pedido**
+  (`/eventos/novo?instagram=<conversa>`: cliente novo com o nome do contato, comentário com as mensagens recebidas; ao
+  salvar, a conversa é ligada ao evento) e **Vincular a um evento** / Desvincular (`vincularEvento`); ligada, a
+  conversa aparece na aba Mensagens do evento.
 
 ### Uploads (`lib/storage.ts`, `pages/uploads/[...path].ts`)
 Disco em `{UPLOAD_DIR}/{tenantId}/{pasta}/{uuid}.{ext}` (volume Docker `/data/uploads`). Imagens PNG/JPEG/WebP/SVG até

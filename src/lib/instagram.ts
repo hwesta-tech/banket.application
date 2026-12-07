@@ -144,3 +144,72 @@ export async function cancelarWebhook(token: string): Promise<void> {
   const p = new URLSearchParams({ access_token: token });
   await lerResposta(await fetch(`${GRAPH}/${versao()}/me/subscribed_apps?${p}`, { method: 'DELETE', signal: comPrazo() }));
 }
+
+// ---------------------------------------------------------------------------
+// Direct: perfil de quem escreveu e envio de mensagem (Send API)
+// ---------------------------------------------------------------------------
+/** Janelas da Meta: resposta livre até 24 h da última mensagem do cliente; com a tag HUMAN_AGENT, até 7 dias. */
+export const JANELA_PADRAO_MS = 24 * 3600_000;
+export const JANELA_HUMANA_MS = 7 * 24 * 3600_000;
+export const LIMITE_TEXTO_INSTAGRAM = 1000;
+
+export type JanelaInstagram = 'aberta' | 'humana' | 'fechada';
+
+/** Situação da janela de resposta a partir da última mensagem do cliente (função pura). */
+export function janelaInstagram(ultimaEntrada: Date | string | null, agora = Date.now()): JanelaInstagram {
+  if (!ultimaEntrada) return 'fechada';
+  const passou = agora - new Date(ultimaEntrada).getTime();
+  if (passou <= JANELA_PADRAO_MS) return 'aberta';
+  if (passou <= JANELA_HUMANA_MS) return 'humana';
+  return 'fechada';
+}
+
+export interface ContatoInstagram {
+  username: string | null;
+  nome: string | null;
+  foto_url: string | null;
+}
+
+/** Nome, @ e foto de quem mandou Direct (IGSID). Só funciona para quem já escreveu para a conta. */
+export async function perfilContatoInstagram(token: string, igsid: string): Promise<ContatoInstagram> {
+  if (!/^\d{1,40}$/.test(igsid)) throw new ErroInstagram('Id do contato inválido.');
+  const p = new URLSearchParams({ fields: 'name,username,profile_pic', access_token: token });
+  const j = await lerResposta<Record<string, unknown>>(await fetch(`${GRAPH}/${versao()}/${igsid}?${p}`, { signal: comPrazo() }));
+  const s = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  return { username: s(j.username), nome: s(j.name), foto_url: s(j.profile_pic) };
+}
+
+/**
+ * Envia um texto no Direct. `humano` = resposta fora das 24 h (até 7 dias), com a tag HUMAN_AGENT: só pode ser
+ * escrita por uma pessoa da equipe, nunca automática. Devolve o id da mensagem (o mesmo do eco no webhook).
+ */
+export async function enviarMensagemInstagram(token: string, igsid: string, texto: string, humano: boolean): Promise<{ mid: string | null }> {
+  const corpo: Record<string, unknown> = { recipient: { id: igsid }, message: { text: texto } };
+  if (humano) Object.assign(corpo, { messaging_type: 'MESSAGE_TAG', tag: 'HUMAN_AGENT' });
+  const r = await fetch(`${GRAPH}/${versao()}/me/messages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(corpo),
+    signal: comPrazo(),
+  });
+  const j = await lerResposta<{ message_id?: string }>(r);
+  return { mid: j.message_id ?? null };
+}
+
+/** Baixa um anexo do Direct (URL temporária do CDN da Meta), até `limite` bytes. */
+export async function baixarAnexoInstagram(url: string, limite: number): Promise<{ conteudo: Uint8Array; tipo: string } | null> {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'https:' || !/(^|\.)(fbsbx\.com|fbcdn\.net|cdninstagram\.com)$/i.test(u.hostname)) return null;
+  const r = await fetch(u, { signal: comPrazo(), redirect: 'follow' });
+  if (!r.ok) return null;
+  const tamanho = Number(r.headers.get('content-length') ?? 0);
+  if (tamanho > limite) return null;
+  const buf = new Uint8Array(await r.arrayBuffer());
+  if (buf.byteLength > limite) return null;
+  return { conteudo: buf, tipo: (r.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase() };
+}

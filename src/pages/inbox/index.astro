@@ -7,7 +7,8 @@ import EstadoVazio from '../../components/ui/EstadoVazio.astro';
 import { withTenant } from '../../lib/db';
 import { isAdmin } from '../../lib/auth';
 import { dataHora } from '../../lib/datas';
-import { html } from '../../lib/html';
+import { html, raw } from '../../lib/html';
+import { svgIcone } from '../../lib/icones';
 import { estaFiltrando, pageInfo, pageParams, searchTerm, withQuery } from '../../lib/pagination';
 import { dominioRespostas, listarConversas, listarUsuariosComConversas } from '../../server/conversas';
 import '../../styles/inbox.css';
@@ -16,7 +17,7 @@ const user = Astro.locals.user;
 const admin = isAdmin(user);
 const url = Astro.url;
 const filtroParam = url.searchParams.get('filtro');
-const filtro = filtroParam === 'nao_lidas' || (filtroParam === 'minhas' && admin) ? filtroParam : 'todas';
+const filtro = filtroParam === 'nao_lidas' || filtroParam === 'instagram' || (filtroParam === 'minhas' && admin) ? filtroParam : 'todas';
 const arquivadas = url.searchParams.get('arquivadas') === '1';
 const page = pageParams(url);
 
@@ -33,13 +34,15 @@ const { rows: conversas, total, usuarios } = await withTenant(user.tenantId, asy
 const tableData = conversas.map((c) => ({
   assunto: html`<a class="link inbox-assunto ${c.nao_lidas > 0 ? 'nao-lida' : ''}" href="/inbox/${c.id}">${
     c.nao_lidas > 0 ? html`<span class="inbox-ponto" aria-hidden="true"></span>` : ''
-  }${c.assunto}</a>${
+  }${c.canal === 'instagram' ? html`<span class="inbox-canal" title="Direct do Instagram">${raw(svgIcone('brand-instagram', 14))}</span>` : ''}${c.assunto}</a>${
     c.ultimo_trecho
       ? html`<span class="inbox-trecho"><span class="inbox-direcao">${c.ultima_direcao === 'entrada' ? 'Cliente:' : 'Você:'}</span> ${c.ultimo_trecho}</span>`
       : ''
   }`,
-  cliente: c.cliente_nome ?? '',
-  evento: html`<a class="link" href="/eventos/${c.evento_id}">${c.evento_titulo ?? 'Evento'}</a>`,
+  cliente: c.cliente_nome ?? (c.canal === 'instagram' ? c.ig_nome ?? '' : ''),
+  evento: c.evento_id
+    ? html`<a class="link" href="/eventos/${c.evento_id}">${c.evento_titulo ?? 'Evento'}</a>`
+    : html`<span class="badge">Sem evento</span>`,
   ...(admin ? { responsavel: c.usuario_nome ?? '' } : {}),
   quando: c.ultima_mensagem_em ? dataHora(c.ultima_mensagem_em) : '',
   nao_lidas: c.nao_lidas > 0 ? html`<span class="badge badge-accent tabular">${String(c.nao_lidas).padStart(2, '0')}</span>` : '',
@@ -51,7 +54,7 @@ const semDominio = !dominioRespostas();
 
 <AppLayout title="Inbox" heading="Inbox">
   <PageToolbar
-    searchPlaceholder="Pesquisar por cliente, evento, assunto ou e-mail"
+    searchPlaceholder="Pesquisar por cliente, evento, assunto, e-mail ou @ do Instagram"
     filter={admin && usuarios.length ? { name: 'usuario', placeholder: 'Todos os responsáveis', options: usuarios.map((u) => ({ value: u.id, label: u.nome })) } : undefined}
   >
     <a class="btn btn-secondary btn-md" href={withQuery(url, { arquivadas: arquivadas ? null : '1', page: null })}>
@@ -64,6 +67,7 @@ const semDominio = !dominioRespostas();
       <a href={linkFiltro('todas')} class:list={{ active: filtro === 'todas' }}>Todas</a>
       <a href={linkFiltro('nao_lidas')} class:list={{ active: filtro === 'nao_lidas' }}>Não lidas</a>
       {admin && <a href={linkFiltro('minhas')} class:list={{ active: filtro === 'minhas' }}>Minhas</a>}
+      <a href={linkFiltro('instagram')} class:list={{ active: filtro === 'instagram' }}>Instagram</a>
     </nav>
     {semDominio && <span class="field-hint">Recebimento de respostas não configurado (RESEND_INBOUND_DOMAIN): por enquanto só as mensagens enviadas aparecem aqui.</span>}
   </div>
@@ -83,7 +87,7 @@ const semDominio = !dominioRespostas();
       slot="empty"
       icon="mail"
       titulo={filtrando ? 'Nenhuma conversa para este filtro' : 'Nenhuma conversa ainda'}
-      texto={filtrando ? undefined : 'As propostas enviadas e as respostas dos clientes aparecem aqui. Envie uma proposta pelo orçamento de um evento ou escreva pela aba Mensagens do evento.'}
+      texto={filtrando ? undefined : 'As propostas enviadas, as respostas dos clientes e o Direct do Instagram conectado aparecem aqui. Envie uma proposta pelo orçamento de um evento ou escreva pela aba Mensagens do evento.'}
     >
       {filtrando ? <a class="btn btn-secondary btn-md" href={url.pathname}>Limpar filtros</a> : <a class="btn btn-primary btn-md" href="/eventos">Ir para o funil de vendas</a>}
     </EstadoVazio>

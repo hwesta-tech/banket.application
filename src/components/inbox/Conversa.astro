@@ -1,11 +1,13 @@
 ---
-// Thread de e-mails de uma conversa do Inbox (cabeçalho, mensagens enviadas/recebidas, anexos e resposta).
-// Usada em /inbox/:id e na aba Mensagens do evento. O form de resposta posta em /inbox/:id e volta para `voltar`.
+// Thread de uma conversa do Inbox (cabeçalho, mensagens enviadas/recebidas, anexos e resposta): e-mail ou Direct do
+// Instagram (contato com foto e @, vínculo com evento, resposta de até 1.000 caracteres dentro da janela da Meta).
+// Usada em /inbox/:id e na aba Mensagens do evento. Os forms postam em /inbox/:id e voltam para `voltar`.
 import Icon from '../ui/Icon.astro';
 import Button from '../ui/Button.astro';
 import { dataHora } from '../../lib/datas';
 import { fileUrl } from '../../lib/storage';
 import { ROTULOS_STATUS, type ConversaDetalhe } from '../../server/conversas';
+import { JANELA_HUMANA_MS, JANELA_PADRAO_MS, LIMITE_TEXTO_INSTAGRAM, janelaInstagram } from '../../lib/instagram';
 import type { ModeloPronto } from '../../server/emailModelos';
 import '../../styles/inbox.css';
 
@@ -22,9 +24,22 @@ interface Props {
   tenantId: string;
   /** Na aba do evento: sem o link para o evento no cabeçalho */
   compacto?: boolean;
+  /** Instagram sem evento: opções do "Vincular a um evento" */
+  eventos?: { id: string; rotulo: string }[];
 }
 
-const { conversa: c, modelos, voltar, tenantId, compacto = false } = Astro.props;
+const { conversa: c, modelos, voltar, tenantId, compacto = false, eventos = [] } = Astro.props;
+const instagram = c.canal === 'instagram';
+const nomeContato = c.ig_username ? `@${c.ig_username}` : (c.ig_nome ?? 'Contato do Instagram');
+const janela = instagram ? janelaInstagram(c.ig_ultima_entrada_em) : null;
+const limiteJanela = (ms: number) => (c.ig_ultima_entrada_em ? dataHora(new Date(new Date(c.ig_ultima_entrada_em).getTime() + ms)) : '');
+const avisoJanela =
+  janela === 'aberta'
+    ? `Responda até ${limiteJanela(JANELA_PADRAO_MS)}. Depois disso, ainda dá para responder por até 7 dias como atendimento humano.`
+    : janela === 'humana'
+      ? `Passaram 24 h da última mensagem do cliente: a resposta sai como atendimento humano (até ${limiteJanela(JANELA_HUMANA_MS)}). Escreva você mesmo, sem texto automático.`
+      : 'Já passaram 7 dias da última mensagem do cliente: o Instagram não deixa mais responder por aqui. Responda pelo app do Instagram ou aguarde o cliente escrever de novo.';
+const imagem = (tipo: string | null) => Boolean(tipo && /^image\/(jpeg|png|webp|gif)$/.test(tipo));
 
 const tamanho = (bytes: number | null) => {
   if (bytes === null) return '';
@@ -53,25 +68,37 @@ const classeStatus: Record<string, string> = { entregue: 'badge-success', devolv
 
 <section class="inbox-conversa" data-conversa={c.id}>
   <header class="conv-cabecalho">
-    <div>
-      <h3 class="conv-assunto">{c.assunto}</h3>
+    <div class:list={{ 'conv-contato': instagram }}>
+      {instagram && (c.ig_foto_url
+        ? <img class="conv-foto" src={c.ig_foto_url} alt="" width="40" height="40" referrerpolicy="no-referrer" loading="lazy" />
+        : <span class="conv-foto conv-foto-vazia"><Icon name="brand-instagram" size={20} /></span>)}
+      <div>
+      <h3 class="conv-assunto">{instagram ? nomeContato : c.assunto}</h3>
       <p class="conv-meta">
-        {c.cliente_nome && <span>{c.cliente_nome}</span>}
-        {!compacto && (
+        {instagram && (
+          <>
+            <span class="tag tag-sm tag-accent"><Icon name="brand-instagram" size={12} /> Instagram</span>
+            {c.ig_nome && c.ig_username && <><span class="sep">·</span><span>{c.ig_nome}</span></>}
+            {c.ig_username && <><span class="sep">·</span><a class="link" href={`https://www.instagram.com/${c.ig_username}/`} target="_blank" rel="noopener noreferrer">Ver perfil</a></>}
+          </>
+        )}
+        {c.cliente_nome && <>{instagram && <span class="sep">·</span>}<span>{c.cliente_nome}</span></>}
+        {!compacto && c.evento_id && (
           <>
             <span class="sep">·</span>
             <a class="link" href={`/eventos/${c.evento_id}`}>{c.evento_titulo ?? 'Evento'}</a>
           </>
         )}
         <span class="sep">·</span>
-        <span>Responsável: {c.usuario_nome ?? '—'}</span>
-        {c.participantes.length > 0 && (
+        <span>Responsável: {c.usuario_nome ?? (instagram ? 'ninguém ainda' : '—')}</span>
+        {!instagram && c.participantes.length > 0 && (
           <>
             <span class="sep">·</span>
             <span>Com {c.participantes.join(', ')}</span>
           </>
         )}
       </p>
+      </div>
     </div>
     <form method="post" action={`/inbox/${c.id}`} class="conv-acoes">
       <input type="hidden" name="_action" value={c.arquivada ? 'desarquivar' : 'arquivar'} />
@@ -80,7 +107,37 @@ const classeStatus: Record<string, string> = { entregue: 'badge-success', devolv
     </form>
   </header>
 
-  {!c.endereco_resposta && (
+  {instagram && !compacto && (
+    c.evento_id ? (
+      <div class="conv-vinculo">
+        <p>Conversa ligada ao evento <a class="link" href={`/eventos/${c.evento_id}`}>{c.evento_titulo ?? 'Evento'}</a>: aparece também na aba Mensagens dele.</p>
+        <form method="post" action={`/inbox/${c.id}`} class="conv-vinculo-form">
+          <input type="hidden" name="_action" value="desvincular" />
+          <input type="hidden" name="_voltar" value={voltar} />
+          <Button type="submit" variant="secondary" size="sm" icon="x" data-confirm="Desvincular a conversa do evento?" data-confirm-texto="A conversa continua no Inbox, sem evento. Nada é apagado.">Desvincular</Button>
+        </form>
+      </div>
+    ) : (
+      <div class="conv-vinculo">
+        <p>Conversa ainda sem evento. Crie o pedido com os dados do contato ou ligue a um evento que já existe.</p>
+        <Button href={`/eventos/novo?instagram=${c.id}`} variant="primary" size="sm" icon="circle-plus">Criar pedido</Button>
+        {eventos.length > 0 && (
+          <form method="post" action={`/inbox/${c.id}`} class="conv-vinculo-form">
+            <input type="hidden" name="_action" value="vincular" />
+            <input type="hidden" name="_voltar" value={voltar} />
+            <label class="sr-only" for={`vc-evento-${c.id}`}>Evento</label>
+            <select id={`vc-evento-${c.id}`} name="evento_id" required>
+              <option value="">Vincular a um evento…</option>
+              {eventos.map((e) => <option value={e.id}>{e.rotulo}</option>)}
+            </select>
+            <Button type="submit" variant="secondary" size="sm" icon="link">Vincular</Button>
+          </form>
+        )}
+      </div>
+    )
+  )}
+
+  {!instagram && !c.endereco_resposta && (
     <p class="conv-aviso">
       O recebimento de respostas no Banket não está configurado: as respostas do cliente vão para o e-mail de quem enviou.
       Configure <code>RESEND_INBOUND_DOMAIN</code> para recebê-las aqui.
@@ -103,14 +160,21 @@ const classeStatus: Record<string, string> = { entregue: 'badge-success', devolv
               )}
             </p>
             {m.direcao === 'saida' && m.para.length > 0 && <p class="mensagem-para">Para {m.para.join(', ')}</p>}
-            <p class="mensagem-texto">{texto || <span class="vazio">(sem texto)</span>}</p>
+            {(texto || !instagram || !m.anexos.length) && <p class="mensagem-texto">{texto || <span class="vazio">(sem texto)</span>}</p>}
+            {instagram && m.anexos.some((a) => a.path && imagem(a.tipo)) && (
+              <div class="mensagem-imagens">
+                {m.anexos.filter((a) => a.path && imagem(a.tipo)).map((a) => (
+                  <a href={fileUrl(tenantId, a.path!)} target="_blank" rel="noopener"><img src={fileUrl(tenantId, a.path!)} alt="Imagem enviada pelo Instagram" loading="lazy" /></a>
+                ))}
+              </div>
+            )}
             {m.html && m.direcao === 'entrada' && (
               <details class="mensagem-formatado">
                 <summary>Ver e-mail formatado</summary>
                 <iframe class="mensagem-html" sandbox="" srcdoc={comImagensBloqueadas(m.html)} title={`E-mail de ${m.de}`} loading="lazy"></iframe>
               </details>
             )}
-            {m.anexos.length > 0 && (
+            {m.anexos.length > 0 && !instagram && (
               <ul class="mensagem-anexos">
                 {m.anexos.map((a) =>
                   a.path ? (
@@ -139,12 +203,14 @@ const classeStatus: Record<string, string> = { entregue: 'badge-success', devolv
   <form method="post" action={`/inbox/${c.id}`} class="resposta-form" data-resposta-form>
     <input type="hidden" name="_action" value="responder" />
     <input type="hidden" name="_voltar" value={voltar} />
+    {instagram && <p class:list={['janela-instagram', { fechada: janela === 'fechada' }]}>{avisoJanela}</p>}
     <div class="resposta-linha">
       <div class="field">
-        <label for={`rs-texto-${c.id}`}>Responder<span class="obrigatorio">*</span></label>
-        <textarea id={`rs-texto-${c.id}`} name="texto" rows="5" required maxlength="10000" placeholder="Escreva a resposta ao cliente."></textarea>
+        <label for={`rs-texto-${c.id}`}>{instagram ? 'Responder no Direct' : 'Responder'}<span class="obrigatorio">*</span></label>
+        <textarea id={`rs-texto-${c.id}`} name="texto" rows="5" required maxlength={instagram ? LIMITE_TEXTO_INSTAGRAM : 10000}
+          disabled={janela === 'fechada'} placeholder={instagram ? 'Escreva a resposta (até 1.000 caracteres).' : 'Escreva a resposta ao cliente.'}></textarea>
       </div>
-      {modelos.length > 0 && (
+      {modelos.length > 0 && !instagram && (
         <div class="field">
           <label for={`rs-modelo-${c.id}`}>Inserir modelo</label>
           <select id={`rs-modelo-${c.id}`} name="modelo_id" data-modelos={JSON.stringify(modelos.map((m) => ({ id: m.id, corpo: m.corpo })))}>
@@ -155,7 +221,7 @@ const classeStatus: Record<string, string> = { entregue: 'badge-success', devolv
       )}
     </div>
     <div class="resposta-acoes">
-      <Button type="submit" variant="primary" icon="send" data-carregando="Enviando…">Enviar resposta</Button>
+      <Button type="submit" variant="primary" icon="send" data-carregando="Enviando…" disabled={janela === 'fechada'}>Enviar resposta</Button>
     </div>
   </form>
 </section>

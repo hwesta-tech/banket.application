@@ -132,7 +132,7 @@ interface Destino {
 async function destinoPorToken(token: string | null): Promise<Destino | null> {
   if (!token) return null;
   const { rows } = await systemQuery<{ tenant_id: string; id: string; evento_id: string }>(
-    'SELECT tenant_id, id, evento_id FROM conversas WHERE token = $1',
+    "SELECT tenant_id, id, evento_id FROM conversas WHERE token = $1 AND canal = 'email'",
     [token]
   );
   return rows[0] ? { tenantId: rows[0].tenant_id, conversaId: rows[0].id, eventoId: rows[0].evento_id } : null;
@@ -142,7 +142,7 @@ async function destinoPorReferencias(ids: string[]): Promise<Destino | null> {
   if (!ids.length) return null;
   const { rows } = await systemQuery<{ tenant_id: string; conversa_id: string; evento_id: string }>(
     `SELECT m.tenant_id, m.conversa_id, c.evento_id FROM mensagens m JOIN conversas c ON c.id = m.conversa_id
-      WHERE m.message_id = ANY($1) ORDER BY m.created_at DESC LIMIT 1`,
+      WHERE m.message_id = ANY($1) AND c.canal = 'email' ORDER BY m.created_at DESC LIMIT 1`,
     [ids]
   );
   return rows[0] ? { tenantId: rows[0].tenant_id, conversaId: rows[0].conversa_id, eventoId: rows[0].evento_id } : null;

@@ -8,6 +8,7 @@ import { varrerCobranca } from './assinatura';
 import { varrerTrials } from './planos';
 import { atualizarRespostasBusca, avisarPrazosVencendo } from './busca/respostas';
 import { renovarTokensInstagram } from './instagram';
+import { processarPendentesInstagram } from './inbox/instagram';
 
 const INTERVALO_MS = 10 * 60_000;
 const PRIMEIRA_MS = 30_000;
@@ -46,6 +47,13 @@ async function tique(): Promise<void> {
     } catch (err) {
       console.error('[agendador] renovação do Instagram falhou:', err);
     }
+  }
+  // Direct do Instagram que o webhook não conseguiu levar ao Inbox (erro transitório)
+  try {
+    const r = await processarPendentesInstagram();
+    if (r.processados || r.falhas) console.log(`[agendador] instagram: ${r.processados} evento(s) processado(s), ${r.falhas} falha(s)`);
+  } catch (err) {
+    console.error('[agendador] eventos do Instagram falharam:', err);
   }
   try {
     const n = await avisarPrazosVencendo();

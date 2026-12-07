@@ -2,7 +2,7 @@
 // renovação dos tokens pelo agendador. O token fica cifrado (lib/cripto.ts) e nunca sai do servidor.
 // A busca por ig_user_id (de qualquer empresa) usa a conexão de sistema: é o que o webhook e a checagem de conta
 // já conectada em outra empresa precisam; o resto roda em withTenant.
-import { systemQuery, withTenant } from '../lib/db';
+import { systemQuery, withTenant, type Db } from '../lib/db';
 import { cifrar, decifrar } from '../lib/cripto';
 import { UserError } from '../lib/forms';
 import {
@@ -82,6 +82,17 @@ export async function desconectarInstagram(tenantId: string): Promise<void> {
     return rows[0] ? decifrar(rows[0].token) : null;
   });
   if (token) await cancelarWebhook(token).catch((err) => console.warn('[instagram] cancelar webhook:', err instanceof Error ? err.message : err));
+}
+
+/** Token (decifrado) e @ da conta conectada, dentro da transação da empresa; null sem conta. */
+export async function tokenDaEmpresa(db: Db): Promise<{ token: string; igUserId: string; username: string | null } | null> {
+  const { rows } = await db.query<{ token: string; ig_user_id: string; username: string | null; token_expira_em: Date }>(
+    'SELECT token, ig_user_id, username, token_expira_em FROM instagram_contas LIMIT 1'
+  );
+  const c = rows[0];
+  if (!c || new Date(c.token_expira_em).getTime() < Date.now()) return null;
+  const token = decifrar(c.token);
+  return token ? { token, igUserId: c.ig_user_id, username: c.username } : null;
 }
 
 /** Empresa dona da conta do Instagram (webhook: entry.id → tenant). */

@@ -49,8 +49,8 @@ const assuntoPadrao = evento.titulo ?? 'Seu evento';
 <EventoLayout eventoId={id} titulo={evento.titulo ?? evento.cliente_nome ?? 'Evento'} aba="mensagens">
   <div class="mensagens-topo">
     <p class="intro">
-      E-mails trocados com o cliente sobre este evento. A proposta enviada pelo orçamento abre a conversa; as respostas
-      do cliente chegam aqui e no <a class="link" href="/inbox">Inbox</a>.
+      E-mails trocados com o cliente sobre este evento e o Direct do Instagram vinculado a ele. A proposta enviada pelo
+      orçamento abre a conversa; as respostas do cliente chegam aqui e no <a class="link" href="/inbox">Inbox</a>.
     </p>
     <Button icon="message-plus" data-drawer-open="drawer-nova-mensagem">Nova mensagem</Button>
   </div>
@@ -66,7 +66,7 @@ const assuntoPadrao = evento.titulo ?? 'Seu evento';
       {conversas.map((c) => (
         <InfoCard
           title={c.assunto}
-          icon="mail"
+          icon={c.canal === 'instagram' ? 'brand-instagram' : 'mail'}
           description={c.ultimo_trecho ?? undefined}
           rows={[
             { label: 'Responsável', value: c.usuario_nome ?? '—' },

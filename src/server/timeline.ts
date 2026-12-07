@@ -15,6 +15,7 @@ export type TipoTimeline =
   | 'pdf_gerado'
   | 'email_enviado'
   | 'email_recebido'
+  | 'instagram'
   | 'documento_gerado'
   | 'reuniao'
   | 'formulario'
@@ -32,6 +33,7 @@ export const ICONES_TIMELINE: Record<string, string> = {
   pdf_gerado: 'file-text',
   email_enviado: 'send',
   email_recebido: 'mail',
+  instagram: 'brand-instagram',
   documento_gerado: 'signature',
   reuniao: 'video',
   formulario: 'stack-2',

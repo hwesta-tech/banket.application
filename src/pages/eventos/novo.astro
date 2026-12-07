@@ -7,18 +7,30 @@ import { setFlash } from '../../lib/flash';
 import { formToObject, userMessage } from '../../lib/forms';
 import { criarEvento, errosDoFormularioEvento, opcoesFormularioEvento, validarFormularioEvento } from '../../server/eventos';
 import { espacoPadraoId } from '../../server/espacos';
+import { carregarConversa } from '../../server/conversas';
+import { nomeDoContato, vincularEvento } from '../../server/inbox/instagram';
 
 const user = Astro.locals.user;
 let erro = '';
 let erros: Record<string, string> = {};
 let valores: Record<string, unknown> = {};
+// "Criar pedido" de uma conversa do Direct (/eventos/novo?instagram=<conversa>): pré-preenche e liga a conversa ao evento
+const conversaInstagram = Astro.url.searchParams.get('instagram');
+const conversaValida = conversaInstagram && /^[0-9a-f-]{36}$/i.test(conversaInstagram) ? conversaInstagram : null;
 
 if (Astro.request.method === 'POST') {
   valores = formToObject(await Astro.request.formData(), ['restricoes', 'compliance']);
   try {
     const { input, cliente } = validarFormularioEvento(valores);
-    const id = await withTenant(user.tenantId, (db) => criarEvento(db, user, input, cliente));
-    setFlash(Astro.cookies, 'success', 'Evento criado.');
+    const id = await withTenant(user.tenantId, async (db) => {
+      const id = await criarEvento(db, user, input, cliente);
+      if (conversaValida) {
+        const conversa = await carregarConversa(db, user, conversaValida);
+        if (conversa.canal === 'instagram' && !conversa.evento_id) await vincularEvento(db, user, conversa, id);
+      }
+      return id;
+    });
+    setFlash(Astro.cookies, 'success', conversaValida ? 'Evento criado e ligado à conversa do Instagram.' : 'Evento criado.');
     return Astro.redirect(`/eventos/${id}`);
   } catch (err) {
     // Formulário longo: mantém o que foi digitado e mostra o erro na própria página
@@ -34,6 +46,18 @@ const { opcoes, espacoPadrao } = await withTenant(user.tenantId, async (db) => (
   espacoPadrao: await espacoPadraoId(db),
 }));
 if (Astro.request.method !== 'POST' && espacoPadrao) valores.espaco_id = espacoPadrao;
+if (Astro.request.method !== 'POST' && conversaValida) {
+  const conversa = await withTenant(user.tenantId, (db) => carregarConversa(db, user, conversaValida)).catch(() => null);
+  if (conversa?.canal === 'instagram') {
+    const recebidas = conversa.mensagens.filter((m) => m.direcao === 'entrada' && m.texto?.trim()).slice(-10);
+    valores.cliente_novo = '1';
+    valores.cliente_nome = conversa.ig_nome ?? (conversa.ig_username ? `@${conversa.ig_username}` : '');
+    valores.comentario_cliente = [
+      `Pedido recebido pelo Instagram (${nomeDoContato(conversa)}).`,
+      ...recebidas.map((m) => m.texto!.trim()),
+    ].join('\n\n').slice(0, 5000);
+  }
+}
 if (!valores.cliente_id) {
   const clienteDaUrl = Astro.url.searchParams.get('cliente');
   if (clienteDaUrl) valores.cliente_id = clienteDaUrl;
