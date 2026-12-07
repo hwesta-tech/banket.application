@@ -1,0 +1,146 @@
+// Instagram (Business Login for Instagram), só com fetch: autorização, troca do code, token de longa duração (60 dias)
+// e renovação, perfil da conta e inscrição no webhook. Sem Página do Facebook nem Login do Facebook.
+// Configuração: INSTAGRAM_APP_ID e INSTAGRAM_APP_SECRET (ID e chave secreta da APP DE INSTAGRAM, que são diferentes
+// dos da app da Meta) e a URL de redirecionamento registrada no painel: APP_URL + /api/integracoes/instagram/callback.
+import { SignJWT, jwtVerify } from 'jose';
+import { appUrl } from './mail';
+
+function env(nome: string): string | undefined {
+  const v = process.env[nome] ?? (import.meta.env as Record<string, string | undefined>)[nome];
+  return v?.trim() || undefined;
+}
+
+export const ESCOPOS_INSTAGRAM = ['instagram_business_basic', 'instagram_business_manage_messages'];
+const GRAPH = 'https://graph.instagram.com';
+const versao = () => env('INSTAGRAM_API_VERSION') ?? 'v23.0';
+
+export const instagramConfigurado = () => Boolean(env('INSTAGRAM_APP_ID') && env('INSTAGRAM_APP_SECRET'));
+export const redirectUriInstagram = () => appUrl('/api/integracoes/instagram/callback');
+
+function credenciais(): { appId: string; segredo: string } {
+  const appId = env('INSTAGRAM_APP_ID');
+  const segredo = env('INSTAGRAM_APP_SECRET');
+  if (!appId || !segredo) throw new Error('Instagram não configurado (INSTAGRAM_APP_ID / INSTAGRAM_APP_SECRET).');
+  return { appId, segredo };
+}
+
+// ---------------------------------------------------------------------------
+// State assinado (10 min): empresa, usuário e um nonce que também vai num cookie (só o navegador que iniciou o fluxo
+// conclui a conexão).
+// ---------------------------------------------------------------------------
+export interface EstadoInstagram {
+  tenantId: string;
+  usuarioId: string;
+  nonce: string;
+}
+
+function segredoEstado(): Uint8Array {
+  const s = env('JWT_SECRET');
+  if (!s) throw new Error('JWT_SECRET ausente');
+  return new TextEncoder().encode(`instagram-oauth:${s}`);
+}
+
+export async function assinarEstadoInstagram(e: EstadoInstagram): Promise<string> {
+  return new SignJWT({ ...e, purpose: 'instagram_oauth' }).setProtectedHeader({ alg: 'HS256' }).setIssuedAt().setExpirationTime('10m').sign(segredoEstado());
+}
+
+export async function verificarEstadoInstagram(token: string | null): Promise<EstadoInstagram | null> {
+  if (!token) return null;
+  try {
+    const { payload: p } = await jwtVerify(token, segredoEstado());
+    if (p.purpose !== 'instagram_oauth' || typeof p.tenantId !== 'string' || typeof p.usuarioId !== 'string' || typeof p.nonce !== 'string') return null;
+    return { tenantId: p.tenantId, usuarioId: p.usuarioId, nonce: p.nonce };
+  } catch {
+    return null;
+  }
+}
+
+export function urlAutorizacaoInstagram(state: string): string {
+  const { appId } = credenciais();
+  const p = new URLSearchParams({
+    enable_fb_login: '0',
+    force_reauth: 'true',
+    client_id: appId,
+    redirect_uri: redirectUriInstagram(),
+    response_type: 'code',
+    scope: ESCOPOS_INSTAGRAM.join(','),
+    state,
+  });
+  return `https://www.instagram.com/oauth/authorize?${p}`;
+}
+
+// ---------------------------------------------------------------------------
+// Chamadas à API
+// ---------------------------------------------------------------------------
+export class ErroInstagram extends Error {
+  constructor(mensagem: string, readonly status?: number, readonly codigo?: number) {
+    super(mensagem);
+  }
+}
+
+async function lerResposta<T>(r: Response): Promise<T> {
+  const corpo = (await r.json().catch(() => ({}))) as Record<string, any>;
+  if (!r.ok || corpo.error) {
+    const e = corpo.error ?? corpo;
+    const msg = (typeof e === 'object' ? e.message ?? e.error_message : null) ?? corpo.error_message ?? `HTTP ${r.status}`;
+    throw new ErroInstagram(String(msg).slice(0, 300), r.status, typeof e === 'object' ? e.code : undefined);
+  }
+  return corpo as T;
+}
+
+const comPrazo = () => AbortSignal.timeout(15_000);
+
+/** Troca o code do callback pelo token de curta duração (1 h). */
+export async function trocarCodigoInstagram(code: string): Promise<{ token: string; userId: string; escopos: string[] }> {
+  const { appId, segredo } = credenciais();
+  const corpo = new URLSearchParams({ client_id: appId, client_secret: segredo, grant_type: 'authorization_code', redirect_uri: redirectUriInstagram(), code: code.replace(/#_$/, '') });
+  const r = await fetch('https://api.instagram.com/oauth/access_token', { method: 'POST', body: corpo, signal: comPrazo() });
+  const j = await lerResposta<{ access_token?: string; user_id?: number | string; permissions?: string[] | string; data?: { access_token: string; user_id: number | string; permissions?: string }[] }>(r);
+  const d = j.data?.[0] ?? j;
+  if (!d.access_token) throw new ErroInstagram('O Instagram não devolveu o token de acesso.');
+  const escopos = Array.isArray(d.permissions) ? d.permissions : String(d.permissions ?? '').split(',').filter(Boolean);
+  return { token: d.access_token, userId: String(d.user_id ?? ''), escopos };
+}
+
+/** Token de curta duração → longa duração (60 dias). */
+export async function tokenLongaDuracao(tokenCurto: string): Promise<{ token: string; expiraEm: Date }> {
+  const { segredo } = credenciais();
+  const p = new URLSearchParams({ grant_type: 'ig_exchange_token', client_secret: segredo, access_token: tokenCurto });
+  const j = await lerResposta<{ access_token: string; expires_in: number }>(await fetch(`${GRAPH}/access_token?${p}`, { signal: comPrazo() }));
+  return { token: j.access_token, expiraEm: new Date(Date.now() + (j.expires_in ?? 60 * 86400) * 1000) };
+}
+
+/** Renova um token de longa duração (precisa ter mais de 24 h e ainda não ter vencido). */
+export async function renovarTokenInstagram(token: string): Promise<{ token: string; expiraEm: Date }> {
+  const p = new URLSearchParams({ grant_type: 'ig_refresh_token', access_token: token });
+  const j = await lerResposta<{ access_token: string; expires_in: number }>(await fetch(`${GRAPH}/refresh_access_token?${p}`, { signal: comPrazo() }));
+  return { token: j.access_token, expiraEm: new Date(Date.now() + (j.expires_in ?? 60 * 86400) * 1000) };
+}
+
+export interface PerfilInstagram {
+  user_id: string;
+  username: string | null;
+  name: string | null;
+  profile_picture_url: string | null;
+}
+
+export async function perfilInstagram(token: string): Promise<PerfilInstagram> {
+  const p = new URLSearchParams({ fields: 'user_id,username,name,profile_picture_url', access_token: token });
+  const j = await lerResposta<Record<string, unknown>>(await fetch(`${GRAPH}/${versao()}/me?${p}`, { signal: comPrazo() }));
+  const s = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v) : null);
+  const userId = s(j.user_id) ?? s(j.id);
+  if (!userId) throw new ErroInstagram('O Instagram não devolveu o id da conta.');
+  return { user_id: userId, username: s(j.username), name: s(j.name), profile_picture_url: s(j.profile_picture_url) };
+}
+
+/** Inscreve a conta no webhook da app (mensagens do Direct). */
+export async function inscreverWebhook(token: string): Promise<void> {
+  const p = new URLSearchParams({ subscribed_fields: 'messages', access_token: token });
+  await lerResposta(await fetch(`${GRAPH}/${versao()}/me/subscribed_apps?${p}`, { method: 'POST', signal: comPrazo() }));
+}
+
+/** Remove a inscrição (melhor esforço, ao desconectar). */
+export async function cancelarWebhook(token: string): Promise<void> {
+  const p = new URLSearchParams({ access_token: token });
+  await lerResposta(await fetch(`${GRAPH}/${versao()}/me/subscribed_apps?${p}`, { method: 'DELETE', signal: comPrazo() }));
+}

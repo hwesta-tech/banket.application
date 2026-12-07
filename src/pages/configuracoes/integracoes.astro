@@ -1,0 +1,121 @@
+---
+// Configurações › Integrações (owner/admin, recurso configuracoes): conexão do Instagram da empresa (login do
+// Instagram; server/instagram.ts). Conectar leva a /api/integracoes/instagram/conectar; o retorno volta para cá.
+import AppLayout from '../../layouts/AppLayout.astro';
+import Button from '../../components/ui/Button.astro';
+import SectionCard from '../../components/ui/SectionCard.astro';
+import Icon from '../../components/ui/Icon.astro';
+import { handleFormPost } from '../../lib/actions';
+import { configSubmenuDoPlano } from '../../lib/nav';
+import { podeUsarEm } from '../../lib/planos/gating';
+import { instagramConfigurado } from '../../lib/instagram';
+import { contaInstagram, desconectarInstagram } from '../../server/instagram';
+
+const { tenantId } = Astro.locals.user;
+
+if (Astro.request.method === 'POST') {
+  return handleFormPost(Astro, async (data) => {
+    if (data._action === 'desconectar_instagram') {
+      await desconectarInstagram(tenantId);
+      return 'Instagram desconectado. As mensagens deixam de chegar ao Banket.';
+    }
+    return 'Nada a fazer.';
+  });
+}
+
+const temConfiguracoes = podeUsarEm(Astro.locals.plano, 'configuracoes');
+const configurado = instagramConfigurado();
+const conta = await contaInstagram(tenantId);
+const fmt = (d: Date) => new Date(d).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+const vencido = conta ? new Date(conta.token_expira_em).getTime() < Date.now() : false;
+---
+<AppLayout title="Integrações" heading="Configurações / Integrações" submenu={configSubmenuDoPlano(temConfiguracoes)} submenuActive="integracoes">
+  <SectionCard title="Instagram" icon="brand-instagram" description="Mensagens do Direct da empresa no Banket, junto das negociações.">
+    {conta ? (
+      <div class="ig-conta">
+        {conta.foto_url ? <img class="ig-foto" src={conta.foto_url} alt="" width="48" height="48" referrerpolicy="no-referrer" /> : <span class="ig-foto ig-foto-vazia"><Icon name="brand-instagram" size={22} /></span>}
+        <div class="ig-dados">
+          <strong>{conta.username ? `@${conta.username}` : conta.nome ?? 'Conta conectada'}</strong>
+          <span class="ig-meta">
+            Conectada em {fmt(conta.conectado_em)}{conta.conectado_por_nome ? ` por ${conta.conectado_por_nome}` : ''} · acesso válido até {fmt(conta.token_expira_em)} (renovado automaticamente)
+          </span>
+          <span>
+            {vencido
+              ? <span class="badge badge-danger">Acesso vencido: conecte de novo</span>
+              : conta.webhook_ativo
+                ? <span class="badge badge-success">Recebendo mensagens</span>
+                : <span class="badge badge-warning">Mensagens ainda não confirmadas</span>}
+          </span>
+          {conta.ultimo_erro && <small class="ig-erro">{conta.ultimo_erro}</small>}
+        </div>
+        <form method="post" class="ig-acoes">
+          {configurado && <Button href="/api/integracoes/instagram/conectar" variant="secondary" size="sm" icon="refresh">Conectar de novo</Button>}
+          <Button type="submit" variant="danger" size="sm" name="_action" value="desconectar_instagram"
+            data-confirm="Desconectar o Instagram?" data-confirm-texto="As mensagens do Direct deixam de chegar ao Banket. O histórico já recebido continua nas negociações.">Desconectar</Button>
+        </form>
+      </div>
+    ) : (
+      <div class="ig-vazio">
+        <p>
+          Conecte a conta profissional do Instagram da empresa (comercial ou de criador) para receber no Banket as mensagens
+          do Direct e responder por aqui. Não precisa de Página do Facebook.
+        </p>
+        {configurado
+          ? <Button href="/api/integracoes/instagram/conectar" icon="brand-instagram">Conectar Instagram</Button>
+          : <p class="field-hint">A conexão com o Instagram ainda está sendo configurada no Banket.</p>}
+      </div>
+    )}
+  </SectionCard>
+</AppLayout>
+
+<style>
+  .ig-conta {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-4);
+    flex-wrap: wrap;
+  }
+  .ig-foto {
+    width: 48px;
+    height: 48px;
+    border-radius: var(--radius-full);
+    object-fit: cover;
+    flex-shrink: 0;
+  }
+  .ig-foto-vazia {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg-accent-subtle);
+    color: var(--terracotta-600);
+  }
+  .ig-dados {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    flex: 1;
+    min-width: 220px;
+  }
+  .ig-meta {
+    color: var(--text-secondary);
+    font-size: var(--fs-13);
+  }
+  .ig-erro {
+    color: var(--danger);
+  }
+  .ig-acoes {
+    display: flex;
+    gap: var(--space-2);
+  }
+  .ig-vazio {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-3);
+    max-width: 640px;
+  }
+  .ig-vazio p {
+    margin: 0;
+    color: var(--text-body);
+  }
+</style>

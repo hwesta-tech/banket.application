@@ -1,17 +1,20 @@
 // Agendador mínimo do app (fase 1 do Banket Busca): um setInterval por processo para o que precisa acontecer sem
 // requisição — rebaixamento dos testes vencidos (D+1 12h), avisos D-7/D-1/D0 do trial e a cobrança da assinatura
 // (fatura vencida, contratação Pix abandonada, reconciliação com o Stripe; server/assinatura.ts), a taxa de resposta dos
-// perfis do Busca (a cada hora) e o aviso de prazo vencendo no WhatsApp (server/busca/respostas.ts). Idempotente: as
+// perfis do Busca (a cada hora), a renovação dos tokens do Instagram (a cada 6 h) e o aviso de prazo vencendo no WhatsApp (server/busca/respostas.ts). Idempotente: as
 // duas cores do blue-green podem rodar ao mesmo tempo (dedup em plano_avisos e troca de plano com FOR UPDATE).
 // Iniciado uma vez no módulo do middleware; o guard em globalThis segura o HMR do dev.
 import { varrerCobranca } from './assinatura';
 import { varrerTrials } from './planos';
 import { atualizarRespostasBusca, avisarPrazosVencendo } from './busca/respostas';
+import { renovarTokensInstagram } from './instagram';
 
 const INTERVALO_MS = 10 * 60_000;
 const PRIMEIRA_MS = 30_000;
 const RESPOSTAS_MS = 60 * 60_000;
+const INSTAGRAM_MS = 6 * 60 * 60_000;
 let ultimaTaxa = 0;
+let ultimoInstagram = 0;
 
 async function tique(): Promise<void> {
   try {
@@ -32,6 +35,16 @@ async function tique(): Promise<void> {
       ultimaTaxa = Date.now();
     } catch (err) {
       console.error('[agendador] taxa de resposta falhou:', err);
+    }
+  }
+  // Tokens do Instagram (60 dias): renova os que vencem em até 15 dias, a cada 6 h
+  if (Date.now() - ultimoInstagram >= INSTAGRAM_MS) {
+    try {
+      const r = await renovarTokensInstagram();
+      ultimoInstagram = Date.now();
+      if (r.renovados || r.falhas) console.log(`[agendador] instagram: ${r.renovados} token(s) renovado(s), ${r.falhas} falha(s)`);
+    } catch (err) {
+      console.error('[agendador] renovação do Instagram falhou:', err);
     }
   }
   try {

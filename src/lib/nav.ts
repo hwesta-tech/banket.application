@@ -73,6 +73,7 @@ export const CONFIG_SUBMENU = [
   { id: 'status', label: ROTULOS.etapas, href: '/configuracoes/status-orcamento' },
   { id: 'formatos', label: 'Formatos de serviço', href: '/configuracoes/formatos-servico' },
   { id: 'modelos-email', label: 'Modelos de e-mail', href: '/configuracoes/modelos-email' },
+  { id: 'integracoes', label: 'Integrações', href: '/configuracoes/integracoes' },
 ];
 
 /** Submenu de Configurações para o plano: sem o recurso `configuracoes`, só Empresa e Financeiro (livres em todo plano). */

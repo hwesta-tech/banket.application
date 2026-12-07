@@ -1,7 +1,8 @@
-// Webhook do Instagram (Meta, "API do Instagram com Login do Facebook para Empresas"). GET: verificação no painel da
+// Webhook do Instagram (Meta, API do Instagram com login do Instagram). GET: verificação no painel da
 // Meta (hub.verify_token = INSTAGRAM_VERIFY_TOKEN, devolve hub.challenge). POST: eventos das contas dos buffets que
 // conectaram o Instagram (Direct, comentários), autenticados pela assinatura X-Hub-Signature-256 com
-// INSTAGRAM_APP_SECRET (App Secret da app da Meta). Rota pública no middleware (/api/webhooks/*).
+// INSTAGRAM_APP_SECRET (chave da app de Instagram) ou INSTAGRAM_META_APP_SECRET (chave da app da Meta): a Meta
+// assina com uma delas conforme o produto, então as duas são aceitas. Rota pública no middleware (/api/webhooks/*).
 // Por enquanto só guarda cada evento em instagram_events (idempotente pelo id da mensagem ou do evento); a entrada no
 // Inbox das negociações vem depois. Sempre 200 para evento válido, senão a Meta reenvia e acaba desativando o webhook.
 import type { APIRoute } from 'astro';
@@ -37,11 +38,12 @@ function idDoItem(conta: string, tipo: string, item: unknown, mid?: string): str
 }
 
 export const POST: APIRoute = async ({ request }) => {
-  const segredo = env('INSTAGRAM_APP_SECRET');
-  if (!segredo) return new Response('Webhook não configurado.', { status: 503 });
+  const segredos = [env('INSTAGRAM_APP_SECRET'), env('INSTAGRAM_META_APP_SECRET')].filter((s): s is string => !!s?.trim());
+  if (!segredos.length) return new Response('Webhook não configurado.', { status: 503 });
   const corpo = await request.text();
   if (corpo.length > LIMITE_CORPO) return new Response('Corpo grande demais.', { status: 413 });
-  if (!assinaturaWebhookValida(corpo, request.headers.get('x-hub-signature-256'), segredo)) {
+  const assinatura = request.headers.get('x-hub-signature-256');
+  if (!segredos.some((s) => assinaturaWebhookValida(corpo, assinatura, s.trim()))) {
     return new Response('Assinatura inválida.', { status: 401 });
   }
   let payload: { object?: string; entry?: EntradaMeta[] };
