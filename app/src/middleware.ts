@@ -8,9 +8,7 @@ import { ErroPlano, entitlements, podeUsarEm } from './lib/planos/gating';
 import { inicioDoPlano, recursoDaRota } from './lib/planos/rotas';
 import { PAGINA_ESCOLHA_PLANO, deveEscolherPlano, verificarTrialVencido } from './server/planos';
 import { iniciarAgendador } from './server/agendador';
-import { decidirHost } from './lib/busca/host';
-import { appUrl } from './lib/mail';
-import { hostVitrine, urlVitrine } from './lib/busca/url';
+import { buscaUrl } from './lib/busca/url';
 
 // Agendador do app (trials): um por processo, iniciado junto com o middleware
 iniciarAgendador();
@@ -20,7 +18,8 @@ iniciarAgendador();
 // /api/hwesta/* é chamado pelo Manager Hwesta (HCP): a autenticação é por Bearer nas próprias rotas (lib/hwesta)
 // /api/webhooks/* recebe os webhooks do Resend (assinatura Svix conferida na própria rota)
 // /p/* é a pesquisa de satisfação respondida pelo cliente (link com token)
-// /busca-media/* serve só as fotos públicas do Banket Busca; /api/vitrine/* é a API pública da vitrine
+// /busca-media/* serve só as fotos públicas do Banket Busca (miniaturas do cadastro); /api/vitrine/cidades é o
+// autocomplete de cidade do cadastro do perfil. A vitrine pública em si é outro app (../busca)
 // /api/interno/* é chamado pelo app da vitrine (../busca) pela rede do compose: chave própria na rota (lib/interno)
 const PUBLIC_PREFIXES = ['/auth/', '/f/', '/p/', '/api/public/', '/api/hwesta/', '/api/webhooks/', '/api/interno/', '/print/', '/_astro/', '/_image', '/busca-media/', '/api/vitrine/'];
 const PUBLIC_EXACT = new Set(['/api/health', '/termos', '/privacidade']);
@@ -64,13 +63,10 @@ function comCabecalhos(response: Response, pathname: string): Response {
 }
 
 export const onRequest = defineMiddleware(async (context, next) => {
-  // Banket Busca: no host da vitrine (BUSCA_URL), as páginas públicas são servidas por /vitrine/* com a URL limpa
-  const host = decidirHost(context.url.host, context.url.pathname, context.url.search, hostVitrine(), urlVitrine(), appUrl(''));
-  if (host.acao === 'redirecionar') return comCabecalhos(context.redirect(host.url, host.status), context.url.pathname);
-  if (host.acao === 'reescrever') {
-    context.locals.flash = null;
-    context.locals.plano = null;
-    return comCabecalhos(await next(new URL(host.caminho, context.url)), host.caminho);
+  // Banket Busca: a vitrine pública é outro app (../busca, em BUSCA_URL). Endereços antigos /vitrine/* seguem para lá
+  const { pathname, search } = context.url;
+  if (pathname === '/vitrine' || pathname.startsWith('/vitrine/')) {
+    return comCabecalhos(context.redirect(`${buscaUrl(pathname.slice('/vitrine'.length) || '/')}${search}`, 301), pathname);
   }
   return comCabecalhos(await autorizar(context, next), context.url.pathname);
 });
@@ -80,11 +76,6 @@ async function autorizar(context: APIContext, next: MiddlewareNext): Promise<Res
   context.locals.plano = null;
   // Verificação da Central de Ajuda (auth_request do Nginx): a rota confere a sessão sozinha, sem flash nem plano
   if (pathname === ROTA_SESSAO_AJUDA) {
-    context.locals.flash = null;
-    return next();
-  }
-  // Vitrine: páginas cacheáveis, sem cookie de flash (consumi-lo poria Set-Cookie numa resposta pública)
-  if (pathname === '/vitrine' || pathname.startsWith('/vitrine/')) {
     context.locals.flash = null;
     return next();
   }

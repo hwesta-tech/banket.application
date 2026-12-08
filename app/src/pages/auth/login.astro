@@ -8,11 +8,10 @@ import { setFlash } from '../../lib/flash';
 import { excedeu, ipDaRequisicao, permitir, zerar } from '../../lib/rateLimit';
 import { autenticar } from '../../server/autoatendimento';
 import { googleConfigurado } from '../../lib/google';
-import { inicioAposLogin } from '../../lib/busca/url';
 
 // Só aceita redirecionamentos internos (evita open redirect)
 const nextParam = Astro.url.searchParams.get('next') ?? '';
-const destino = destinoInterno(nextParam) ?? inicioAposLogin(Astro.url);
+const destino = destinoInterno(nextParam) ?? '/dashboard';
 let email = Astro.url.searchParams.get('email') ?? '';
 // Em erro, a página é renderizada de novo com o e-mail preenchido (nada de dados pessoais na URL)
 let erro: string | null = null;

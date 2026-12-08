@@ -2,7 +2,6 @@
 import AuthLayout from '../../layouts/AuthLayout.astro';
 import Button from '../../components/ui/Button.astro';
 import { setFlash } from '../../lib/flash';
-import { inicioAposLogin } from '../../lib/busca/url';
 import { setOnboardingCookie, setSessionCookie, signOnboarding, signSession } from '../../lib/auth';
 import { sessaoDoUsuario, verificarEmail } from '../../server/autoatendimento';
 
@@ -20,7 +19,7 @@ if (Astro.request.method === 'POST') {
   const sessao = await sessaoDoUsuario(usuario.id);
   if (sessao) {
     setSessionCookie(Astro.cookies, await signSession(sessao));
-    return Astro.redirect(inicioAposLogin(Astro.url));
+    return Astro.redirect('/dashboard');
   }
   setOnboardingCookie(Astro.cookies, await signOnboarding(usuario));
   return Astro.redirect('/auth/cadastro-complemento?validado=1');

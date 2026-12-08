@@ -1,22 +1,16 @@
-// Leituras públicas do Banket Busca (vitrine): cruzam empresas, então rodam na conexão de sistema, sempre numa
-// transação READ ONLY e sempre filtrando perfis publicados de empresas ativas. É o ÚNICO módulo do Busca que lê
-// sem RLS; só colunas públicas saem daqui. Escritas da vitrine (pedido, avaliação, métricas) entram por withTenant.
+// Leituras públicas do Banket Busca (vitrine): cruzam empresas pelo papel banket_busca (lib/db.ts), sempre numa
+// transação READ ONLY e sempre filtrando perfis publicados de empresas ativas; só colunas públicas saem daqui.
+// A única escrita é o contador de métricas (registrarMetrica). Tabela ou coluna nova pede GRANT em migration do SaaS.
 import { gravarMetrica, withLeituraPublica, type Db } from '@/lib/db';
-import { slugTexto } from '@app/lib/busca/geo';
 import { urlMidia } from '@app/lib/busca/url';
 import { POR_PAGINA, semFiltrosSecundarios, type Criterios } from '@app/lib/busca/filtros';
-import { compativel, disponibilidade, passaFiltros, type CandidatoBusca } from '@app/lib/busca/matching';
-import { lerPesos, lerRegras, ordenar, sementeDoDia, type OpcoesRanking, type Rankeavel } from '@app/lib/busca/ranking';
+import { compativel, disponibilidade, passaFiltros } from '@app/lib/busca/matching';
+import { lerPesos, lerRegras, ordenar, sementeDoDia, type OpcoesRanking } from '@app/lib/busca/ranking';
 import { RESTRICOES, TIPOS_SERVICO } from '@app/lib/busca/catalogos';
+import { UF_FOCO, buscarCidades as buscarCidadesComum } from '@app/lib/busca/cidades';
+import type { Cidade, ItemResultado } from '@app/lib/busca/tipos';
 
-export interface Cidade {
-  id: number;
-  nome: string;
-  uf: string;
-  slug: string;
-  lat: number;
-  lng: number;
-}
+export type { Cidade, ItemResultado } from '@app/lib/busca/tipos';
 
 /** Transação somente leitura no pool da vitrine (lib/db: withLeituraPublica). */
 export const leituraPublica = withLeituraPublica;
@@ -24,26 +18,8 @@ export const leituraPublica = withLeituraPublica;
 /** Condição dos perfis visíveis na vitrine (alias p = busca_perfis, t = tenants). */
 export const PERFIL_VISIVEL = `p.publicado AND t.status = 'active'`;
 
-/** UF de foco da vitrine no lançamento: desempata cidades homônimas (Santo André SP × PB). */
-const UF_FOCO = 'SP';
-
-/** Autocomplete de cidade: prefixo e semelhança sem acento; cidades com buffets publicados, a UF de foco e capitais primeiro. */
-export async function buscarCidades(termo: string, limite = 8): Promise<Cidade[]> {
-  const q = slugTexto(termo, 60).replace(/-/g, ' ').trim();
-  if (q.length < 2) return [];
-  return leituraPublica(async (db) => {
-    const { rows } = await db.query<Cidade>(
-      `SELECT c.id, c.nome, c.uf, c.slug, c.lat, c.lng FROM busca_cidades c
-        WHERE busca_sem_acento(c.nome) LIKE $1 || '%' OR busca_sem_acento(c.nome) % $1
-        ORDER BY (busca_sem_acento(c.nome) LIKE $1 || '%') DESC,
-                 (SELECT count(*) FROM busca_perfis p WHERE p.cidade_id = c.id AND p.publicado) DESC,
-                 (c.uf = $3) DESC, c.capital DESC, similarity(busca_sem_acento(c.nome), $1) DESC, c.nome
-        LIMIT $2`,
-      [q, Math.min(Math.max(limite, 1), 20), UF_FOCO]
-    );
-    return rows;
-  });
-}
+/** Autocomplete de cidade (consulta comum aos dois apps, em app/src/lib/busca/cidades.ts). */
+export const buscarCidades = (termo: string, limite = 8): Promise<Cidade[]> => buscarCidadesComum(leituraPublica, termo, limite);
 
 export async function cidadePorSlug(slug: string): Promise<Cidade | null> {
   if (!/^[a-z0-9-]{3,140}$/.test(slug)) return null;
@@ -134,20 +110,6 @@ export async function perfilPublico(slug: string, previaDoTenant: string | null 
 const RAIO_PREFILTRO_M = 200_000;
 /** Teto de candidatos antes do ranking: acima da base importada de São Paulo (~1.500 perfis) com folga. */
 const MAX_CANDIDATOS = 5000;
-
-export interface ItemResultado extends CandidatoBusca, Rankeavel {
-  raioKm: number | null;
-  tenantId: string;
-  slug: string;
-  bairro: string | null;
-  cidade: string | null;
-  uf: string | null;
-  foto: string | null;
-  selo: boolean;
-  disponibilidade: 'disponivel' | 'indisponivel' | 'consultar' | null;
-  /** Vaga de destaque no topo da primeira página (pagante relevante) */
-  destaque: boolean;
-}
 
 function env(name: string): string | undefined {
   return process.env[name] ?? (import.meta.env as Record<string, string | undefined>)[name];

@@ -3,8 +3,8 @@ import { psql } from './helpers';
 
 // Banket Busca, fase 3: vitrine pública e ranking. Usa o seed 011_busca_demo (clientes Banket: Sabor de Festa, Casa
 // Jardim, Mesa Posta, Villa Toscana; gratuitos: Brasa & Cia, Doce Encanto, Food Truck, Ateliê, Recanto; não
-// publicado: Sabores do ABC). Em dev a vitrine fica em /vitrine; com BUSCA_URL, use VITRINE=<url da vitrine>.
-const V = process.env.VITRINE ?? '/vitrine';
+// publicado: Sabores do ABC). A vitrine é outro app (../busca): em dev roda em http://localhost:4322; para outro endereço, use VITRINE=<url>.
+const V = process.env.VITRINE ?? 'http://localhost:4322';
 // Perfis gratuitos usam o id do perfil no endereço (migration 036); o nome antigo fica em slugs_antigos
 const slugDe = (antigo: string) => psql(`SELECT slug FROM busca_perfis WHERE slug = '${antigo}' OR '${antigo}' = ANY(slugs_antigos)`);
 const nomes = async (page: import('@playwright/test').Page) => page.locator('[data-buffet]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.nome));

@@ -6,9 +6,7 @@
 busca/node_modules
 busca/dist
 busca/.astro
-busca/public
 busca/dados
-busca/imagens
 busca/deploy
 busca/*.md
 **/*.test.ts

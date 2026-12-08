@@ -167,8 +167,7 @@ src/
   pages/               rotas Astro (SSR); POST de formulário na própria página
   pages/api/           endpoints JSON usados pelas ilhas Preact; api/webhooks/resend.ts e api/webhooks/stripe.ts recebem os
                        webhooks do Resend e do Stripe; api/assinatura/* são as ações da assinatura
-  pages/vitrine/       páginas públicas do Banket Busca (home, buscar, buffet/[slug], buffet/[tipo]/[cidade], orcamento);
-                       no host BUSCA_URL são servidas sem o prefixo /vitrine (middleware)
+  (vitrine pública do Banket Busca: fora deste app, em ../busca; /vitrine/* aqui só redireciona para BUSCA_URL)
   pages/print/         páginas de impressão da proposta e dos documentos (só com print token)
   components/          ui/ (Button, Table, Drawer, Toast…), ilhas Preact (orcamento/ — inclui ListaCompras —, cardapio/,
                        formularios/), reunioes/ReuniaoDrawer.astro (agendar/editar reunião),
@@ -677,8 +676,8 @@ métricas, pedidos e opções de cardápio dos clientes (usuários `contato@<buf
   (`lib/membership.ts`), usada pelo middleware e por `GET /api/ajuda/sessao` (Central de Ajuda).
 
 ### Middleware (`src/middleware.ts`)
-- Públicas: `/auth/*`, `/f/*`, `/p/*` (pesquisa de satisfação pelo token), `/vitrine*` (páginas públicas do Banket
-  Busca), `/api/vitrine/*` (API pública da vitrine), `/busca-media/*` (fotos do Busca: só `busca/<uuid>.png|jpg|webp`), `/api/public/*`, `/api/hwesta/*` (Bearer do Manager), `/api/webhooks/*` (assinatura
+- Públicas: `/auth/*`, `/f/*`, `/p/*` (pesquisa de satisfação pelo token), `/api/vitrine/cidades` (autocomplete de cidade do cadastro do
+  Busca), `/api/interno/*` (chamadas da vitrine em `../busca`, com chave própria), `/busca-media/*` (fotos do Busca: só `busca/<uuid>.png|jpg|webp`), `/api/public/*`, `/api/hwesta/*` (Bearer do Manager), `/api/webhooks/*` (assinatura
   Svix do Resend e Stripe-Signature do Stripe conferidas na rota), `/print/*` (exige print token), `/_astro/*`, `/_image`, `/api/health` e estáticos
   de `/public`. **`/uploads/*` é sempre protegido** e só serve arquivos do tenant da sessão.
 - Sem sessão: páginas redirecionam para `/auth/login?next=…`; `/api/*` responde 401 JSON.
@@ -1344,94 +1343,26 @@ transacionais usam `emailLayout` (título, parágrafos, botão, rodapé); os do 
   (`scripts/stripe-bootstrap.mjs` grava os ids), "Assinar" vira "Falar com a equipe". O Manager continua podendo
   trocar o plano pelo HCP (`plan_slug`); ver INTEGRACAO_HWESTA.md.
 
-### Banket Busca: vitrine pública — `/vitrine/*` (em produção, `busca.banket.com.br/*`)
-- **Separação em andamento (12/2026)**: a vitrine pública ganhou app próprio em `../busca` (contêiner `banket-busca`,
-  ver `busca/README.md`), que é quem responde em `busca.banket.com.br` depois da virada do Nginx. Ele importa de
-  `app/src` o código comum (`lib/busca/*`, `BuffetCard`, `CampoCidade`, `Icon`, `GoogleTagManager`, `styles/global.css`
-  e `busca.css`, `lib/icones`, `lib/rateLimit`, `lib/mail`): mudar esses arquivos muda os dois apps, e o Busca precisa de
-  `make busca-deploy` para refletir. Conecta ao banco pelo papel `banket_busca` (migration 064: sem superusuário, só as
-  tabelas e colunas da vitrine, escrita só em `busca_metricas_dia`); **tabela ou coluna nova lida pela vitrine pede GRANT
-  em migration**. O pedido de reivindicação chega ao SaaS por `POST /api/interno/busca/reivindicacoes` (`lib/interno.ts`:
-  chave `BUSCA_INTERNO_KEY` e recusa do que vier pelo Nginx). A prévia do perfil usa link assinado
-  (`lib/busca/previa.ts`). Até a limpeza (fase 2b) as cópias em `pages/vitrine`, `pages/api/vitrine`, `server/busca/
-  {publico,locais,vitrine,sitemap}.ts` e o roteamento por host continuam aqui: **correção na vitrine vai nos dois lugares**.
-- **Rotas**: `/` (buscador, tipos com contagem, serviços, "Cidades mais buscadas", como funciona, destaques, depoimentos,
-  chamada para buffets), `/buscar` (filtros na URL, `noindex` com canonical para a página-base; sem filtro nem ordenação
-  por preço), `/buffet/[slug]` (perfil), as **páginas de categoria e local** (abaixo), `/sitemap.xml` (índice de páginas gerais, categorias, locais e perfis),
-  `/sitemap-categorias.xml`, `/sitemap-cidades.xml`, `/sitemap-perfis.xml`, `/sitemap-paginas.xml` (home), `/orcamento` (provisória até a fase 6), `/api/vitrine/cidades`.
-  A landing antiga `/buffet/[tipo]/[cidade]` só redireciona (301) para a página nova.
-- **Páginas de categoria e local** (10/11/2026; `lib/busca/categorias.ts`, `server/busca/locais.ts`,
-  `components/busca/PaginaLocal.astro`): `/{categoria}/` (hub nacional), `/{categoria}/{cidade-uf}/`,
-  `/{categoria}/{cidade-uf}/{bairro}/`, `/buffets-em/{cidade-uf}/` e `/buffets-em/{cidade-uf}/{bairro}/`. Categorias na
-  tabela `CATEGORIAS` (todos os tipos de `TIPOS_EVENTO` e a domicílio; o perfil entra por tipo de evento, serviço ou
-  `atende_domicilio`); sem página para combinações sem inventário. O índice `/sitemap.xml` aponta para os sitemaps
-  de páginas gerais (home), categorias, cidades/bairros e perfis publicados de empresas ativas; URLs de perfil permanecem iguais.
-  Cidade sempre com UF (`busca_cidades.slug`), bairro = `slugTexto(bairro)`, barra final e minúsculas (301). A cidade
-  lista os buffets com sede nela ou que a atendem (`busca_perfil_cidades`); o bairro, só os com sede nele. **Indexação**: toda página com ao menos um buffet publicado de empresa ativa é indexável e entra no sitemap,
-  independentemente da completude do perfil (inventário em cache de 10 min). Página sem buffet = 404. Template:
-  H1 `{Categoria} em {Cidade}` / `Buffets em {Cidade}`, title `… : N buffets com orçamento grátis | Banket Busca`
-  (`tituloCompleto` do `VitrineLayout`), description e intro (80–150 palavras) com os fatos do local, breadcrumb visível
-  + `BreadcrumbList`, lista com os cards e filtros da busca (os filtros levam a `/buscar`), paginação com links reais
-  (24 por página, `?pagina=N` com canonical própria; `?pagina=1` → 301 para a base), links para bairros/cidades e as
-  outras categorias. `/buscar` só com tipo/serviço (+ cidade) → 301 para a categoria; só com a cidade → 302 para a página
-  do local quando ela é indexável (o mesmo vale para as sugestões da busca única, que já trazem a URL). Home, rodapé
-  (categorias, pares categoria × cidade, cidades) e perfil ("Voltar aos resultados", tipos de evento e serviços) linkam
-  para essas páginas; serviços sem categoria continuam em `/buscar`. Buscas sem categoria equivalente usam a
-  canonical do local indexável, quando disponível, ou da home. Listagens por ids não usam o teto de candidatos da busca.
-- **Busca** (`buscarBuffets`): pré-filtro SQL largo (tipo, 200 km da cidade) → `compativel` (tipo, local, capacidade e,
-  só para cliente Banket com agenda, data ocupada por evento aprovado ou bloqueio) → `passaFiltros` (serviço, restrição,
-  atendimento, nota, raio) → `ordenar` (`lib/busca/ranking.ts`) → "Mostrar mais" de 12 em 12.
-  Relevância igual para todos: distância 30%, avaliação 25%, completude 20%, resposta (cumprimento do prazo) 15% e
-  atividade recente 10% (perfil atualizado ou pedido respondido; 0 em 90 dias). Pagante (`busca_prioridade`) ganha
-  bônus de até 0,15 × completude × fator de distância (cai a 0 em 2× o raio); as 3 primeiras posições são **Destaque**
-  (pagantes com relevância ≥ 0,40; rótulo no card e "Como ordenamos os resultados" na lista); na lista comum, no máximo
-  3 pagantes seguidos (recomeça a cada página); empatados (< 0,03) em rodízio diário (semente dia SP + cidade + tipo).
-  "Melhor avaliados" e "Mais próximos" ignoram bônus e destaque. `BUSCA_RANKING_PESOS` e `BUSCA_RANKING_REGRAS`
-  sobrescrevem. Selo, prioridade, cardápio e disponibilidade vêm de `fn_tenant_pode` (plano), nunca do navegador.
-  Acompanhamento semanal: participação de pagantes e gratuitos nas aparições e nos cliques (referência: pagantes com
-  50–60% dos cliques, gratuitos com pelo menos 30% das aparições) e taxa de clique por posição; o ajuste é por
-  `bonus_pago` e `vagas_destaque` em `BUSCA_RANKING_REGRAS`, sem mudar código.
-- **Card** (`BuffetCard`): o card inteiro e o botão "Ver detalhes" levam ao perfil (sem seleção múltipla). A página de
-  busca guarda a URL completa (filtros, ordem, página) em `sessionStorage` (`banket-busca-ultima`); o "Voltar aos
-  resultados" do perfil usa essa URL (sem ela, cai nos critérios principais).
-- **Pedido de orçamento no perfil** (contato com um toque para todos; o pagante tem caminhos a
-  mais, nunca a menos; nunca bloquear link nem cópia dos contatos do gratuito, para não esvaziar a busca): buffet **pagante** =
-  perfil `nivel = 'cliente'` (Perfil Personalizado) com formulário ativo → botão **Receber orçamento sem compromisso**
-  ("Obter orçamento" na barra do celular) abre um modal com o formulário do buffet (o marcado `usar_no_busca`, senão o
-  ativo mais antigo) num `<iframe>` de `APP_URL/f/<slug>?busca=<perfil>&tipo=&data=&convidados=` (`perfilCompleto` →
-  `formularioSlug`), e o secundário **Falar no WhatsApp** (`wa.me` com a mensagem já preenchida com tipo, data e
-  convidados da busca) + "Ver outros contatos". Os demais (gratuito, importados, pagante sem formulário) mostram **Ver
-  contatos**: modal com WhatsApp (sem mensagem pronta), telefone, e-mail, Instagram e site (`contatos`, sempre
-  devolvido). A página `/orcamento` ficou sem links.
-- **Sem preço** (decisão de 16/10/2026): nenhuma menção a preço na vitrine (card, perfil, card lateral, landings,
-  JSON-LD sem `priceRange`/`makesOffer`). Não há pacotes.
-- **Perfil**: cliente (recurso `busca_cardapios`) mostra a seção **Cardápios** com as opções de cardápio **ativas e
-  marcadas como públicas** (toggle "Cardápio público" no topo do editor da opção, ao lado de "Cardápio ativo") do
-  catálogo do app (seções e itens, sem preço) e a disponibilidade; gratuito, "Consultar disponibilidade". Fotos com
-  grupo (tags) aparecem separadas por grupo na seção Fotos. JSON-LD `LocalBusiness` + `AggregateRating`.
-- **Endereço do perfil**: `/buffet/<slug>` em todos os planos. A migration 053 converte os UUIDs existentes e o trigger
-  `busca_slug_publico` gera slugs do nome para cadastros e importações, com sufixos `-2`, `-3`… em colisões. Endereços
-  atuais e antigos são reservados globalmente, com lock transacional; não mudam ao renomear ou rebaixar o plano.
-  O recurso `busca_slug` permite escolher outro endereço na etapa 1, digitando ou pela **varinha de IA**
-  (`POST /api/busca/endereco-sugestoes`). A escolha vira a URL oficial (canonical, links e sitemap); o UUID e todo o
-  histórico continuam resolvendo com 301 direto para a oficial. Apagar a escolha gera novamente um slug automático.
-  Slugs já legíveis são preservados na conversão. O banco preserva o histórico mesmo com versões anteriores do app.
-- **Galeria do topo** (`vp-galeria--N`): conta só fotos reais (a imagem padrão não conta); sem foto, a imagem padrão
-  sozinha; 1 foto, ela sozinha; da 2ª em diante, miniaturas (até 4) sem espaço vazio na grade.
-- **Busca**: a faixa dos filtros aplicados sempre ocupa o espaço ("Nenhum filtro selecionado" quando vazia), sem salto.
-- **Sem fotos**: card e perfil usam a imagem padrão `public/thumb-buffet.webp` (`FOTO_PADRAO` em `lib/busca/url.ts`, com
-  `?v=` = 8 primeiros caracteres do md5sum: ao trocar a imagem, atualize o `?v=` para furar o cache de 4 h do Cloudflare),
-  também como `og:image`; o JSON-LD não a declara como foto do buffet (nem quando ela está gravada como foto, caso dos
-  perfis de demonstração desde a migration 035).
-- **Métricas**: aparições (cards exibidos), visualizações (perfil), `cliques_orcamento` (abriu o formulário) e
-  `cliques_contato` (abriu os contatos ou tocou num canal) por dia em `busca_metricas_dia`; os cliques chegam por
-  `POST /api/vitrine/metrica` (`{perfil, tipo}`, uma vez por IP, perfil e tipo a cada 30 min); robôs e clientes de
-  linha de comando não contam (`ehRobo`). Avaliações do perfil = `busca_avaliacoes` publicadas + pesquisas de
-  satisfação respondidas (`SQL_AVALIACOES` em `server/busca/publico.ts`; pesquisa de evento no espaço de outra unidade
-  não entra); `busca_perfis.nota_media/total_avaliacoes` por `busca_recalcular_avaliacoes`.
-- **Host**: com `BUSCA_URL`, o middleware reescreve `busca.banket.com.br/x` para `/vitrine/x` (`decidirHost`), deixa
-  estáticos, `/busca-media` e `/api/vitrine` passarem, e redireciona (301) `app…/vitrine/*` para o subdomínio. As páginas
-  da vitrine não consomem o cookie de flash e saem com `Cache-Control: public, s-maxage=300`.
+### Banket Busca: vitrine pública — app à parte em `../busca` (`busca.banket.com.br`)
+- Desde 12/2026 a vitrine pública (busca, perfil, categorias e cidades, sitemaps, API `/api/vitrine/*`, página de
+  reivindicação) **não mora mais neste app**: é o projeto `../busca` (contêiner `banket-busca`, `make busca-deploy`).
+  Regras e rotas dela estão em `../busca/CLAUDE.md`; operação em `../busca/README.md`.
+- **Código comum fica aqui** e é importado de lá pelo alias `@app`: `lib/busca/*` (catálogos, categorias, filtros,
+  matching, ranking, seo, url, tipos, cidades, previa), `components/busca/BuffetCard.astro` e `CampoCidade.astro`,
+  `components/ui/Icon.astro`, `components/GoogleTagManager.astro`, `styles/global.css`, `styles/busca.css`,
+  `lib/icones`, `lib/rateLimit`, `lib/mail`, `lib/datas`, `lib/mascaras` e os estáticos comuns de `public/` (fontes,
+  logos, favicon, `thumb-buffet.webp`, `busca-demo/`). **Mudou um desses? Publique os dois** (`make deploy` e
+  `make busca-deploy`). Esses módulos precisam continuar puros: nada de `lib/db`, sessão ou pacote que o Busca não
+  instala (ele só tem `astro`, `@astrojs/node` e `pg`).
+- **Banco**: a vitrine conecta pelo papel `banket_busca` (migration 064: sem superusuário, só as tabelas e colunas que
+  ela lê, escrita só em `busca_metricas_dia`). **Tabela ou coluna nova lida pela vitrine pede `GRANT` em migration
+  daqui**, publicada antes do Busca. Renomear ou remover coluna dessas tabelas quebra a vitrine sem erro de build.
+- **O que ficou aqui**: a área do buffet (`/busca`), `/busca-media/*` (miniaturas do cadastro),
+  `/api/vitrine/cidades` (autocomplete da etapa Região, mesma consulta de `lib/busca/cidades.ts`), o 301 de
+  `/vitrine/*` para `BUSCA_URL` (middleware), `POST /api/interno/busca/reivindicacoes` (`lib/interno.ts`: chave
+  `BUSCA_INTERNO_KEY` e recusa do que chega pelo Nginx; grava o pedido que a página pública envia) e `/busca/previa`
+  (confere a sessão e redireciona para a prévia do perfil não publicado com link assinado de 10 min,
+  `lib/busca/previa.ts`).
 
 ### Banket Busca: importação da base — `scripts/importar-busca.mjs`
 - Entrada: CSV da coleta (Google Maps + sites; `base/` fica fora do git), em dois formatos detectados sozinhos: o de
@@ -1518,13 +1449,14 @@ transacionais usam `emailLayout` (título, parágrafos, botão, rodapé); os do 
   avisa. Endereços antigos com `?etapa=7` caem na revisão.
   "Cardápios" e "Disponibilidade" aparecem na lista como "Exclusivo Banket" (cadeado + upsell no gratuito).
   Planos pagos ainda têm o campo "Endereço do perfil" na etapa 1 (gratuito vê o endereço com o id e o cadeado).
-- **Prévia**: `/vitrine/buffet/<slug>?previa=1` mostra o perfil ainda não publicado só para quem está logado na empresa
-  dona (`private, no-store`, `noindex`); fica no host do app.
-- **Host do Busca**: `busca.banket.com.br` serve **só a vitrine pública**. Toda tela interna e de cadastro (`/busca`,
-  `/planos`, `/auth`, `/conta`…) fica em `app.banket.com.br`: no host do Busca elas redirecionam (302) para o app
-  (`AREA_NO_HOST_BUSCA` vazio em `lib/busca/host.ts`; `urlArea` sempre aponta para o app). Com
-  `COOKIE_DOMAIN=.banket.com.br` a sessão (`banket_sessao`) vale nos dois hosts; o cookie antigo `banket_session` (só
-  do app) continua aceito e sai no próximo login.
+- **Prévia**: `/busca/previa` confere a sessão e redireciona para o perfil na vitrine (`../busca`) com link assinado
+  de 10 minutos (`lib/busca/previa.ts`, chave `BUSCA_INTERNO_KEY`); lá o perfil não publicado sai `private, no-store`
+  e `noindex`. Perfil já publicado vai direto ao endereço público.
+- **Host do Busca**: `busca.banket.com.br` é o app `../busca` e serve **só a vitrine pública**. Toda tela interna e de
+  cadastro (`/busca`, `/planos`, `/auth`, `/conta`…) fica em `app.banket.com.br`; quem cair nessas rotas no host do
+  Busca é redirecionado (302) para cá pelo middleware de lá (`urlArea` sempre aponta para o app). Com
+  `COOKIE_DOMAIN=.banket.com.br` a sessão (`banket_sessao`) vale nos dois hosts, mas a vitrine não a lê; o cookie
+  antigo `banket_session` (só do app) continua aceito e sai no próximo login.
 
 ### Central de Ajuda — `/ajuda/` (projeto `help/`, runbook em [help/DEPLOY.md](../help/DEPLOY.md))
 - Base de conhecimento com um artigo por funcionalidade (21 categorias, uma por pasta de `help/support/`). Site estático
@@ -1705,7 +1637,7 @@ recopie os valores; não crie variável de cor fora dele. No código do produto 
 | `UPLOAD_DIR` | uploads e PDFs (`/data/uploads` no contêiner) |
 | `APP_PORT_BLUE` / `APP_PORT_GREEN` | portas do host em produção (5168 / 5169) |
 | `HWESTA_APP_ID` / `HWESTA_MANAGER_URL` / `HWESTA_APP_KEY` / `HWESTA_MANAGER_KEY` | integração com o Manager Hwesta (só no compose de produção); sem as chaves a integração fica desligada |
-| `BUSCA_URL` | endereço público da vitrine (`https://busca.banket.com.br`); sem ela, a vitrine fica em `APP_URL/vitrine` (`lib/busca/url.ts`) |
+| `BUSCA_URL` | endereço público da vitrine (`https://busca.banket.com.br`); a vitrine é o app `../busca`; sem a variável (dev), os links apontam para `http://localhost:4322` (`lib/busca/url.ts`) |
 | `COOKIE_DOMAIN` | domínio dos cookies de sessão e onboarding (`.banket.com.br`): a sessão vale no app e no Busca; vazio = só o host atual |
 | `BUSCA_RANKING_PESOS` | JSON parcial com os pesos da relevância (`distancia`, `avaliacao`, `completude`, `resposta`, `atividade`), normalizado para somar 1 |
 | `BUSCA_RANKING_REGRAS` | JSON parcial com as regras do ranking: `bonus_pago` (0,15), `vagas_destaque` (3), `relevancia_minima_destaque` (0,40), `max_pagos_seguidos` (3), `empate` (0,03) |

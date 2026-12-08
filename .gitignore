@@ -41,18 +41,18 @@ playwright-report/
 # design system: material bruto de origem (capturas do legado e fontes duplicadas, ~21 MB); o que vale está em
 # tokens/, components/, ui_kits/, guidelines/ e assets/
 app/design-system/uploads/
-scrapping/
-base/
 # imagens e planilhas coletadas dos sites dos buffets (Banket Busca); ficam só na VPS
 # Banket Busca (app em busca/): dependências, build, estáticos copiados de app/public (scripts/sync-comum.mjs)
 # e os dados de coleta, que ficam fora do git
 /busca/node_modules/
 /busca/dist/
 /busca/.astro/
-/busca/public/
+/busca/public/fonts/
+/busca/public/busca-demo/
+/busca/public/favicon.svg
+/busca/public/logo-*.png
+/busca/public/thumb-buffet.webp
 /busca/dados/
-/busca/imagens/
-/sites.csv
 
 # backlogs gerados no Figma (capturas e listas de ajustes; ficam só na VPS)
 /app/backlog/

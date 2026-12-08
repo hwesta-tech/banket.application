@@ -159,7 +159,7 @@ function comRascunho<T extends Record<string, any>>(p: T, r: Record<string, stri
 }
 const extras = dados.cidades.filter((x) => !x.base);
 const feitas = concluidas.filter((n) => n <= ETAPAS_PARA_PUBLICAR).length;
-const publicoUrl = perfil.publicado ? buscaUrl(`/buffet/${perfil.slug}`) : appUrl(`/vitrine/buffet/${perfil.slug}?previa=1`);
+const publicoUrl = perfil.publicado ? buscaUrl(`/buffet/${perfil.slug}`) : appUrl('/busca/previa');
 ---
 
 <AppLayout title={`${info.titulo} · Banket Busca`} heading={`Banket Busca / ${info.titulo}`}>

@@ -504,7 +504,7 @@ try {
       totais.perfis++;
     }
   }
-  // Tempo da consulta de candidatos da vitrine (server/busca/publico.ts) com a base importada
+  // Tempo da consulta de candidatos da vitrine (../busca/src/server/publico.ts) com a base importada
   const t0 = Date.now();
   const { rows: [m] } = await db.query(
     `SELECT count(*) AS n, count(*) FILTER (WHERE fn_tenant_pode(p.tenant_id, 'busca_prioridade') OR fn_tenant_pode(p.tenant_id, 'busca_selo')

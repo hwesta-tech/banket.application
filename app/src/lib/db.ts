@@ -30,15 +30,16 @@ const systemPool = criarPool('sistema', {
   max: 3,
 });
 
-// Leituras públicas da vitrine (Banket Busca): mesma credencial de sistema, pool separado para o tráfego público e de
-// robôs não disputar as 3 conexões de login/cadastro. Só server/busca/publico.ts usa, sempre em transação READ ONLY.
+// Leituras públicas que sobraram no SaaS depois que a vitrine do Banket Busca virou app próprio (../busca): o
+// autocomplete de cidade do cadastro do perfil e a conferência do perfil no pedido de reivindicação. Pool separado
+// das 3 conexões de login/cadastro, sempre em transação READ ONLY.
 const publicPool = criarPool('vitrine', {
   connectionString: env('DATABASE_URL_SYSTEM') ?? env('DATABASE_URL'),
-  max: Number(env('DB_POOL_VITRINE') ?? 6),
+  max: Number(env('DB_POOL_VITRINE') || 3),
 });
 
-// Contadores da vitrine (aparições, visualizações, cliques): gravação pública e frequente, num pool próprio e pequeno
-// para nunca ocupar as conexões de login/cadastro (systemPool) nem as leituras da vitrine.
+// Contadores gravados sem esperar (acessos por dia, lib/acessos.ts): pool próprio e pequeno, para nunca ocupar as
+// conexões de login/cadastro (systemPool).
 const metricasPool = criarPool('metricas', {
   connectionString: env('DATABASE_URL_SYSTEM') ?? env('DATABASE_URL'),
   max: 2,

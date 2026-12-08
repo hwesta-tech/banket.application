@@ -7,7 +7,8 @@ import { ETAPAS, ETAPAS_PARA_PUBLICAR, ETAPA_FOTOS, ETAPA_REVISAO, pendentesPara
 import { appUrl } from '../../../lib/mail';
 import { urlMidia, type PerfilBusca } from '../../../server/busca/perfil';
 import type { Foto } from '../../../server/busca/onboarding';
-import type { ItemResultado } from '../../../server/busca/publico';
+import type { ItemResultado } from '../../../lib/busca/tipos';
+import { buscaUrl } from '../../../lib/busca/url';
 interface Props {
   perfil: PerfilBusca;
   contagens: Contagens;
@@ -29,7 +30,8 @@ const card: ItemResultado = {
   selo: p.nivel === 'cliente', usaAgenda: false, ocupado: false, foto: capa ? urlMidia(p.tenant_id, capa.path) : null, disponibilidade: null,
   destaque: false,
 };
-const perfilUrl = appUrl(`/vitrine/buffet/${p.slug}${p.publicado ? '' : '?previa=1'}`);
+// Publicado: perfil na vitrine. Não publicado: /busca/previa confere a sessão e leva à prévia com link assinado
+const perfilUrl = p.publicado ? buscaUrl(`/buffet/${p.slug}`) : appUrl('/busca/previa');
 ---
 
 <div class="onb-revisao-grade">

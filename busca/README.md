@@ -16,7 +16,9 @@ perfil, desempenho, planos) continua no SaaS, em `app.banket.com.br/busca`.
 | `src/lib/saas.ts` | Chamada interna ao SaaS (pedido de reivindicação) |
 | `src/lib/midia.ts` | Leitura das fotos no volume de uploads do SaaS (montado somente leitura) |
 | `../app/src` (alias `@app`) | Código comum: `lib/busca/*`, `BuffetCard`, `CampoCidade`, `Icon`, CSS, ícones, `rateLimit` |
-| `public/` | Gerado por `scripts/sync-comum.mjs` a partir de `../app/public` (fora do git) |
+| `public/busca/` | Imagens da home e og:image (versionadas) |
+| resto de `public/` | Copiado de `../app/public` por `scripts/sync-comum.mjs` (fora do git) |
+| `dados/` | Dados de coleta (scrapping, imagens, `sites.csv`): só na VPS, fora do git e da imagem |
 
 Regra do alias: `@/…` é `busca/src`; `@app/…` é `app/src`. Só entra por `@app` o que é puro ou componente de tela;
 nada que abra conexão do SaaS (`lib/db`), sessão ou segredos.
@@ -39,10 +41,11 @@ nada que abra conexão do SaaS (`lib/db`), sessão ou segredos.
 cd busca
 npm install
 npm run check     # tipos (astro check)
+npm test          # vitest
 npm run build     # copia os estáticos comuns e gera dist/
 ```
 
-`npm run dev` precisa de `DATABASE_URL`, `APP_URL` e `BUSCA_URL` no ambiente. O Postgres de produção não publica
+`npm run dev` sobe em `http://localhost:4322` e precisa de `DATABASE_URL`, `APP_URL` e `BUSCA_URL` no ambiente. O Postgres de produção não publica
 porta: para testar contra dados reais, rode a imagem na rede `banket_default` (como faz o `docker-compose.yml`).
 
 ## Deploy (VPS)

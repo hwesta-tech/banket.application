@@ -16,12 +16,12 @@ vi.mock('./publico', () => ({
 }));
 
 import { paginaLocal, paginasIndexaveis } from './locais';
-import { GET } from '../../pages/vitrine/sitemap.xml';
-import { buscaUrl } from '../../lib/busca/url';
-import { GET as gerais } from '../../pages/vitrine/sitemap-paginas.xml';
-import { GET as categorias } from '../../pages/vitrine/sitemap-categorias.xml';
-import { GET as cidades } from '../../pages/vitrine/sitemap-cidades.xml';
-import { GET as perfis } from '../../pages/vitrine/sitemap-perfis.xml';
+import { GET } from '@/pages/sitemap.xml';
+import { buscaUrl } from '@app/lib/busca/url';
+import { GET as gerais } from '@/pages/sitemap-paginas.xml';
+import { GET as categorias } from '@/pages/sitemap-categorias.xml';
+import { GET as cidades } from '@/pages/sitemap-cidades.xml';
+import { GET as perfis } from '@/pages/sitemap-perfis.xml';
 
 describe('indexação com um buffet publicado, mesmo sem perfil completo', () => {
   it('inclui hub, cidades de sede e atendimento e bairro da sede, sem inventar combinações', async () => {

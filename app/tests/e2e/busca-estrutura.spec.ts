@@ -1,6 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { login, psql } from './helpers';
 
+// A vitrine pública é outro app (../busca): em dev roda em http://localhost:4322 (npm run dev em busca/)
+const V = process.env.VITRINE ?? 'http://localhost:4322';
+
 // Banket Busca, fase 2 (estrutura): base de cidades, rota pública de fotos, layout da vitrine com SEO e o vínculo
 // entre plano e perfil (nível e excedentes). Usa o seed 011_busca_demo e a empresa gratuita do seed 010.
 
@@ -26,7 +29,7 @@ test.describe('Banket Busca: estrutura', () => {
   });
 
   test('layout da vitrine: público, com metadados e marca', async ({ page }) => {
-    const res = await page.goto('/vitrine');
+    const res = await page.goto(`${V}/`);
     expect(res?.status()).toBe(200);
     await expect(page).toHaveTitle('Buffets e catering para o seu evento · Banket Busca');
     await expect(page.locator('meta[name="description"]')).toHaveAttribute('content', /Encontre buffets/);

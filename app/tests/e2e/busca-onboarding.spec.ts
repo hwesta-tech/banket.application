@@ -1,6 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { login, psql } from './helpers';
 
+// A vitrine pública é outro app (../busca): em dev roda em http://localhost:4322 (npm run dev em busca/)
+const V = process.env.VITRINE ?? 'http://localhost:4322';
+
 // Banket Busca, fase 4: cadastro gratuito pela vitrine e onboarding do perfil em 6 etapas (sem pacotes nem preço).
 // Cria uma empresa nova no plano Busca (e-mail @example.com: nada é enviado) e a remove no fim. O plano pago (captura
 // dos dados da conta e grupos de fotos) usa o buffet de demonstração Mesa Posta (seed 011, PJ no plano Essencial).
@@ -170,14 +173,16 @@ test.describe.serial('Banket Busca: cadastro gratuito e onboarding', () => {
     await expect(page.locator('[data-fotos-form]')).toContainText('limite de 5 fotos');
     await expect(page.locator('.onb-foto').first()).toContainText('Grupos de fotos por evento: exclusivo Banket');
 
-    // Prévia antes de publicar: o dono vê; anônimo recebe 404. Nenhuma menção a preço
+    // Prévia antes de publicar: o dono chega pelo link assinado (/busca/previa); sem o link, 404. Nenhuma menção a preço
     const slug = psql(`SELECT slug FROM busca_perfis WHERE tenant_id = ${TENANT}`);
-    await page.goto(`/vitrine/buffet/${slug}?previa=1`);
+    await page.goto('/busca/previa');
+    await page.waitForURL(new RegExp(`/buffet/${slug}\\?previa=`));
     await expect(page.locator('.vp-previa')).toContainText('ainda não publicado');
     await expect(page.locator('main')).not.toContainText('R$');
     await expect(page.locator('main')).not.toContainText('por pessoa');
     const anonimo = await browser.newContext();
-    expect((await anonimo.request.get(`${new URL(page.url()).origin}/vitrine/buffet/${slug}?previa=1`)).status()).toBe(404);
+    expect((await anonimo.request.get(`${V}/buffet/${slug}`)).status()).toBe(404);
+    expect((await anonimo.request.get(`${V}/buffet/${slug}?previa=token-invalido`)).status()).toBe(404);
     await anonimo.close();
 
     // Etapa 6: publicar exige o aceite
@@ -187,7 +192,7 @@ test.describe.serial('Banket Busca: cadastro gratuito e onboarding', () => {
     await page.getByRole('button', { name: 'Publicar perfil' }).click();
     await page.waitForURL(/\/busca\?etapa=6/);
     await expect(page.locator('[data-situacao]')).toContainText('Publicado');
-    await page.goto(`/vitrine/buscar?tipo=infantil&cidade=santo-andre-sp&convidados=80`);
+    await page.goto(`${V}/buscar?tipo=infantil&cidade=santo-andre-sp&convidados=80`);
     await expect(page.locator(`[data-buffet="${slug}"]`)).toBeVisible();
     await expect(page.locator(`[data-buffet="${slug}"]`)).not.toContainText('Cliente Banket');
     await expect(page.locator(`[data-buffet="${slug}"]`)).not.toContainText('R$');
@@ -221,7 +226,7 @@ test.describe.serial('Banket Busca: cadastro gratuito e onboarding', () => {
     psql(`UPDATE tenants SET nome = 'Mesa Posta E2E ${ts}' WHERE id = '${MESA_ID}'`);
     await etapa(page, 1);
     await expect(page.locator('#e-endereco')).toHaveValue(`mesa-posta-e2e-${ts}`);
-    const r1 = await page.request.get(`/vitrine/buffet/mesa-posta-catering`, { maxRedirects: 0 });
+    const r1 = await page.request.get(`${V}/buffet/mesa-posta-catering`, { maxRedirects: 0 });
     expect(r1.status()).toBe(301);
     expect(r1.headers().location).toContain(`/buffet/mesa-posta-e2e-${ts}`);
     // Escolhido pela empresa: inválido é recusado; o escolhido não muda mais com o nome
@@ -246,7 +251,7 @@ test.describe.serial('Banket Busca: cadastro gratuito e onboarding', () => {
     await page.fill('#f-grupo', GRUPO);
     await page.getByRole('button', { name: 'Enviar fotos' }).click();
     await expect(page.locator('.onb-grupo-titulo', { hasText: GRUPO })).toContainText('02');
-    await page.goto('/vitrine/buffet/mesa-posta-catering');
+    await page.goto(`${V}/buffet/mesa-posta-catering`);
     await expect(page.locator('.vp-fotos-grupo', { hasText: GRUPO })).toBeVisible();
     await expect(page.locator('main')).not.toContainText('R$');
     psql(`DELETE FROM busca_fotos WHERE tenant_id = ${MESA} AND '${GRUPO}' = ANY(tags)`);

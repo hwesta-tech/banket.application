@@ -2,7 +2,6 @@
 import AuthLayout from '../../layouts/AuthLayout.astro';
 import Button from '../../components/ui/Button.astro';
 import { setFlash } from '../../lib/flash';
-import { inicioAposLogin } from '../../lib/busca/url';
 import { setOnboardingCookie, setSessionCookie, signOnboarding, signSession } from '../../lib/auth';
 import { entrarComLink } from '../../server/autoatendimento';
 
@@ -15,7 +14,7 @@ if (Astro.request.method === 'POST') {
   const r = await entrarComLink(token);
   if (r.tipo === 'sessao') {
     setSessionCookie(Astro.cookies, await signSession(r.usuario));
-    return Astro.redirect(inicioAposLogin(Astro.url));
+    return Astro.redirect('/dashboard');
   }
   if (r.tipo === 'onboarding') {
     setOnboardingCookie(Astro.cookies, await signOnboarding(r.usuario));
