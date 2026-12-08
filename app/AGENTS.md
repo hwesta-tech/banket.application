@@ -622,6 +622,7 @@ resposta, `ordem`, `nota`, `opcoes TEXT[]`, `texto`.
 | `034_busca_sem_pacotes` | cadastro do perfil em 6 etapas (sem pacotes nem preço): recalcula `etapa_concluida` (6 = publicado) e `completude` com os pesos novos |
 | `062_instagram_fluxo_proposta` | fluxo de geração de proposta no Direct: `instagram_fluxo_config` (perguntas, apresentação, abertura, encerramento por conta) e `instagram_fluxos` (estado por conversa, um em andamento; RLS), `mensagens.automatica`/`automacao`, `conversas.ig_apresentou_em`, `eventos.origem` aceita `instagram`, recurso `instagram_automacao_mes` (Profissional 1.000, Prime 5.000, Master/Completo sem limite) |
 | `063_instagram_atendimento_automatico` | atendimento automático no Direct: `instagram_atendimento_situacoes` (liga/desliga e abordagem por conta e situação) e `instagram_atendimento_log` (cada decisão; RLS), `mensagens.automacao_detalhe` |
+| `065_instagram_fluxo_pergunta_aberta` | fluxo de proposta no Direct: liga a pergunta aberta "Dúvidas e observações" (chave `detalhes`) no fim das perguntas das contas que já tinham `instagram_fluxo_config` gravada (idempotente) |
 | `061_instagram_recursos_mensagens` | recursos por conta do Instagram (`mensagens_prontas_ativo`, `fluxo_proposta_ativo`, `atendimento_automatico_ativo`) e `instagram_mensagens_prontas` (título, texto ≤ 1.000, ordem, ativa; RLS) |
 | `060_instagram_varias_contas` | várias contas do Instagram por empresa (uma por unidade: `instagram_contas.espaco_id`), desligar sem apagar (`desconectado_em`, token NULL), matriz `instagram_acessos` (usuário × conta, `ver`/`gerenciar`; backfill: quem conectou + proprietários) e `conversas.ig_conta_id` (conversa única por empresa + conta + contato) |
 | `059_inbox_instagram` | Direct no Inbox: `conversas.canal`, `evento_id` opcional só no Instagram (CHECK), contato e janela (`ig_*`), índice único (empresa, contato), trigger que solta a conversa do Instagram ao excluir o evento; `mensagens.ig_mid`; `instagram_events.error`/`tentativas` |
@@ -1139,7 +1140,9 @@ situação. Salvar copia nome, documento, e-mail, telefone, logo e o texto do te
   `server/inbox/fluxoProposta.ts`, card `components/instagram/FluxoPropostaConfig.astro`): na aba da conta,
   owner/admin escolhem quais perguntas obrigatórias do formulário de captação o fluxo faz (`CATALOGO_FLUXO`: nome,
   corporativo/social, ocasião, empresa, data, convidados, local, espaço, infraestrutura, verba, perfil do público,
-  formato, e-mail, WhatsApp), o texto e a ordem de cada uma, a abertura e o encerramento
+  formato, e-mail, WhatsApp e a pergunta aberta "Dúvidas e observações" — tipo `texto_longo`, sem IA (`respostaLivre`):
+  a mensagem inteira é a resposta e vai, marcada (`MARCA_RESPOSTA_LIVRE`), para o Comentário do cliente do pedido; "não"
+  = nada a acrescentar; a IA nunca a preenche; migration 065 a liga nas contas já configuradas), o texto e a ordem de cada uma, a abertura e o encerramento
   (`{empresa}`, `{nome_cliente}`); dependências entram sozinhas (`normalizarPerguntas`) e condições (`mostrarSe`) valem
   como no formulário. Começa quando a IA vê um pedido de orçamento numa conversa sem evento (`talvezIniciar`,
   confiança ≥ 0,75; não recomeça sozinha por 30 dias) ou por "Iniciar fluxo de proposta" no Inbox (quem gerencia).
@@ -1160,7 +1163,7 @@ situação. Salvar copia nome, documento, e-mail, telefone, logo e o texto do te
   ou novo), pedido com `briefingDoPedido` (mesma conversão do formulário, `paraRespostasFormulario`), `origem =
   'instagram'`, conversa ligada, timeline `instagram` com as respostas, aviso `novo_pedido` no WhatsApp e o
   encerramento. **Mensagens automáticas** (`server/inbox/automaticas.ts`, `enviarAutomaticas`): só com a janela de
-  24 h aberta, nunca com HUMAN_AGENT, a 1ª da conversa precedida da apresentação (card "Apresentação automática" na
+  24 h aberta, nunca com HUMAN_AGENT, a 1ª da conversa começa pela apresentação, na mesma mensagem (`comApresentacao`; à parte só se não couber) (card "Apresentação automática" na
   aba da conta, aparece com o fluxo ou o atendimento ligado; guardada em `instagram_fluxo_config.apresentacao`),
   gravadas com `automatica = true`, `automacao` (`fluxo_proposta`/`atendimento`) e `automacao_detalhe` (situação) —
   selo "Automática · Fluxo de proposta" ou "Automática · <situação>" no Inbox — e contadas no limite mensal

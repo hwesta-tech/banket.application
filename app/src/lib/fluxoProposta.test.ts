@@ -10,6 +10,7 @@ import {
   perguntasPadrao,
   progressoFluxo,
   proximaPergunta,
+  respostaLivre,
   resumoFluxo,
   textoParaEnviar,
   validarValor,
@@ -216,5 +217,33 @@ describe('mensagemDaPergunta', () => {
   it('prefixo de "não entendi" e pergunta sem opções', () => {
     expect(mensagemDaPergunta({ chave: 'natureza', texto: 'Tipo?' }, OPCOES.natureza!, 'Desculpe.').texto).toBe('Desculpe. Tipo?');
     expect(mensagemDaPergunta({ chave: 'data', texto: 'Data?' }, [])).toEqual({ texto: 'Data?', botoes: null });
+  });
+});
+
+describe('pergunta aberta (dúvidas e observações)', () => {
+  it('entra ligada por padrão e é a última', () => {
+    expect(perguntasPadrao().at(-1)?.chave).toBe('detalhes');
+  });
+  it('a mensagem inteira é a resposta, mesmo quando é uma dúvida', () => {
+    expect(respostaLivre('  Vocês fazem decoração? Quero tema tropical.  ')).toEqual({ intencao: 'resposta', valor: 'Vocês fazem decoração? Quero tema tropical.' });
+    expect(respostaLivre('Não quero bebida alcoólica na festa').intencao).toBe('resposta');
+    expect(respostaLivre('Tive que cancelar o outro buffet, por isso a pressa').intencao).toBe('resposta');
+    expect(respostaLivre('x'.repeat(1500)).valor).toHaveLength(1000);
+  });
+  it('"não", "nada", "só isso" = nada a acrescentar', () => {
+    for (const t of ['não', 'Não.', 'nao, obrigado', 'Nada', 'nenhuma', 'só isso', 'é isso mesmo', 'sem dúvidas', 'Não tenho dúvidas', 'por enquanto não', 'ok', 'Obrigada!']) {
+      expect(respostaLivre(t).intencao, t).toBe('nada');
+    }
+  });
+  it('"cancelar" sozinho encerra o fluxo', () => {
+    expect(respostaLivre('cancelar').intencao).toBe('cancelar');
+    expect(respostaLivre('Quero cancelar o pedido.').intencao).toBe('cancelar');
+  });
+  it('aceita qualquer texto e leva a resposta para o formulário (campo detalhes)', () => {
+    const v = validarValor('texto_longo', 'Quero tema tropical', [], HOJE);
+    expect(v).toEqual({ ok: true, valor: 'Quero tema tropical', rotulo: 'Quero tema tropical' });
+    expect(interpretarSimples('texto_longo', 'qualquer coisa', [], HOJE)).toBeNull();
+    expect(paraRespostasFormulario({ detalhes: { valor: 'Quero tema tropical', rotulo: 'Quero tema tropical' } }).detalhes).toBe('Quero tema tropical');
+    expect(paraRespostasFormulario({ detalhes: { valor: null, rotulo: 'Nada a acrescentar' } }).detalhes).toBeNull();
   });
 });

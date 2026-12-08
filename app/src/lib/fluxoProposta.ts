@@ -1,14 +1,15 @@
 // Fluxo de geração de proposta no Direct do Instagram: regras PURAS (testadas em fluxoProposta.test.ts).
 // O usuário escolhe, por conta, quais perguntas do formulário de captação o fluxo faz, a ordem e o texto de cada uma.
 // O sistema pergunta uma por vez; cada resposta é conferida aqui (data, número, e-mail, telefone, opção) antes de
-// valer. Respostas simples ("15/03", "150", "2") são entendidas sem IA; o resto passa pela IA (server/inbox/fluxoProposta.ts),
+// valer (a pergunta aberta, 'detalhes', aceita o que o cliente escrever). Respostas simples ("15/03", "150", "2") são entendidas sem IA; o resto passa pela IA (server/inbox/fluxoProposta.ts),
 // que também só devolve valores conferidos por `validarValor`. No fim, `paraRespostasFormulario` converte as respostas
 // nas chaves do formulário público para criar o pedido com a mesma regra (briefingDoPedido).
 // Sem dependências de Node: roda também na tela de configuração.
 import { telefoneValido } from './mascaras';
 import type { Respostas } from './formularios/modelo';
 
-export type TipoPerguntaFluxo = 'texto' | 'email' | 'telefone' | 'data' | 'numero' | 'opcao';
+/** 'texto_longo' = pergunta aberta (dúvidas, pedidos): a mensagem inteira do cliente é a resposta, sem IA. */
+export type TipoPerguntaFluxo = 'texto' | 'texto_longo' | 'email' | 'telefone' | 'data' | 'numero' | 'opcao';
 /** Opções que vêm do banco ou do modelo do formulário, montadas no servidor (`OpcoesFluxo`). */
 export type OrigemOpcoesFluxo = 'natureza' | 'ocasioes' | 'local' | 'espacos' | 'infraestrutura' | 'budget' | 'perfil' | 'formatos';
 
@@ -35,7 +36,7 @@ export interface PerguntaCatalogo {
 
 export const CHAVES_FLUXO = [
   'nome', 'natureza', 'ocasiao', 'empresa', 'data', 'convidados', 'local_tipo', 'espaco', 'infraestrutura',
-  'budget', 'perfil_publico', 'formato_servico', 'email', 'whatsapp',
+  'budget', 'perfil_publico', 'formato_servico', 'email', 'whatsapp', 'detalhes',
 ] as const;
 export type ChaveFluxo = (typeof CHAVES_FLUXO)[number];
 
@@ -55,6 +56,8 @@ export const CATALOGO_FLUXO: PerguntaCatalogo[] = [
   { chave: 'formato_servico', rotulo: 'Formato de serviço', tipo: 'opcao', opcoes: 'formatos', texto: 'Qual formato de serviço você prefere?', padrao: false },
   { chave: 'email', rotulo: 'E-mail', tipo: 'email', texto: 'Qual é o seu e-mail? Vamos enviar a proposta por lá.', padrao: true },
   { chave: 'whatsapp', rotulo: 'WhatsApp', tipo: 'telefone', texto: 'Qual é o seu WhatsApp, com DDD?', padrao: true },
+  // Pergunta aberta (campo "detalhes" do formulário): o cliente escreve o que quiser; a resposta vai inteira para o pedido
+  { chave: 'detalhes', rotulo: 'Dúvidas e observações', tipo: 'texto_longo', texto: 'Para terminar: você tem alguma dúvida ou quer contar mais alguma coisa sobre o evento (estilo, tema, um pedido especial)? Pode escrever à vontade. Se não tiver, é só responder "não".', padrao: true },
 ];
 
 const PORCHAVE = new Map(CATALOGO_FLUXO.map((p) => [p.chave, p]));
@@ -105,6 +108,12 @@ export type RespostasFluxo = Partial<Record<ChaveFluxo, RespostaFluxo>>;
 export type OpcoesFluxo = Partial<Record<OrigemOpcoesFluxo, OpcaoFluxo[]>> & { ocasioesPorNatureza?: Partial<Record<'B2B' | 'B2C', OpcaoFluxo[]>> };
 
 export const A_DEFINIR = 'A definir';
+/** Pergunta aberta respondida com "não" */
+export const SEM_DETALHES = 'Nada a acrescentar';
+/** Marcação da resposta à pergunta aberta no "Comentário do cliente" do pedido */
+export const MARCA_RESPOSTA_LIVRE = 'Dúvidas e observações do cliente (resposta no Direct do Instagram):';
+/** Tamanho máximo da resposta à pergunta aberta (o do texto de uma mensagem do Direct) */
+export const LIMITE_RESPOSTA_LIVRE = 1000;
 
 /** Opções da pergunta para as respostas atuais (ocasião e verba dependem de corporativo/social). */
 export function opcoesDaPergunta(chave: ChaveFluxo, opcoes: OpcoesFluxo, respostas: RespostasFluxo): OpcaoFluxo[] {
@@ -232,6 +241,10 @@ export function validarValor(
   switch (tipo) {
     case 'texto':
       return v.length <= 200 ? { ok: true, valor: v, rotulo: v } : { ok: false };
+    case 'texto_longo': {
+      const t = v.slice(0, LIMITE_RESPOSTA_LIVRE);
+      return { ok: true, valor: t, rotulo: t };
+    }
     case 'email': {
       const e = v.toLowerCase();
       return EMAIL.test(e) && e.length <= 255 ? { ok: true, valor: e, rotulo: e } : { ok: false };
@@ -293,8 +306,24 @@ export function interpretarSimples(tipo: TipoPerguntaFluxo, mensagem: string, op
     case 'telefone':
       return /^[\d\s()+-]{8,20}$/.test(t) ? t : null;
     case 'texto':
+    case 'texto_longo':
       return null;
   }
+}
+
+const CANCELAR_LIVRE = /^(quero |pode |vou )?(cancelar|cancela|cancele|desistir|desisto|parar)( o pedido| o orcamento| tudo)?$/;
+const NADA_LIVRE = /^(nao|n|nada|nenhuma?|ok|obrigad[oa]|so isso|e isso|e so|tudo certo|nada mais|sem duvidas?|nao tenho|nao tenho (nenhuma )?duvidas?|nenhuma duvida|por enquanto (nao|e so|nada))( mesmo| por enquanto| nao| obrigad[oa]| e so isso| so isso)*$/;
+
+/**
+ * Resposta à pergunta aberta, sem IA: a mensagem inteira vale como resposta (uma dúvida do cliente também é resposta,
+ * fica no pedido para a equipe). "não", "nada", "só isso" = nada a acrescentar; "cancelar" sozinho encerra o fluxo.
+ */
+export function respostaLivre(mensagem: string): { intencao: 'resposta' | 'nada' | 'cancelar'; valor: string } {
+  const t = mensagem.trim();
+  const simples = semAcento(t).replace(/[.,!?;:"']/g, '').replace(/\s+/g, ' ').trim();
+  if (CANCELAR_LIVRE.test(simples)) return { intencao: 'cancelar', valor: '' };
+  if (NADA_LIVRE.test(simples)) return { intencao: 'nada', valor: '' };
+  return { intencao: 'resposta', valor: t.slice(0, LIMITE_RESPOSTA_LIVRE) };
 }
 
 // ---------------------------------------------------------------------------
@@ -316,6 +345,7 @@ export function paraRespostasFormulario(r: RespostasFluxo): Respostas {
     espaco: v('espaco'),
     infraestrutura: v('infraestrutura'),
     formato_servico: v('formato_servico'),
+    detalhes: v('detalhes'),
   };
   if (b2b) {
     saida.b2b_empresa = v('empresa');

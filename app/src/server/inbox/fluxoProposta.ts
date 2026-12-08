@@ -21,6 +21,8 @@ import { lerConfig, montarFormulario, type RespostaResumo } from '../../lib/form
 import {
   A_DEFINIR,
   CATALOGO_FLUXO,
+  MARCA_RESPOSTA_LIVRE,
+  SEM_DETALHES,
   interpretarSimples,
   normalizarPerguntas,
   opcoesDaPergunta,
@@ -30,6 +32,7 @@ import {
   perguntasPadrao,
   progressoFluxo,
   proximaPergunta,
+  respostaLivre,
   resumoFluxo,
   mensagemDaPergunta,
   respostaDoBotao,
@@ -235,6 +238,7 @@ function aplicarExtras(perguntas: PerguntaFluxo[], respostas: RespostasFluxo, ex
     const extra = extras.find((e) => e.chave === p.chave);
     if (!extra || r[p.chave] || !perguntaAplicavel(p.chave, r, opcoes)) continue;
     const cat = perguntaDoCatalogo(p.chave)!;
+    if (cat.tipo === 'texto_longo') continue; // a pergunta aberta é sempre feita ao cliente, nunca preenchida pela IA
     const v = validarValor(cat.tipo, extra.valor, opcoesDaPergunta(p.chave, opcoes, r), hoje);
     if (v.ok) r[p.chave] = { valor: v.valor, rotulo: v.rotulo };
   }
@@ -350,7 +354,12 @@ async function concluirFluxo(tenantId: string, fluxoId: string): Promise<void> {
     const aDefinir = resumo.filter((l) => l.valor === A_DEFINIR).map((l) => l.rotulo);
     const r = paraRespostasFormulario(f.respostas);
     r.nome = r.nome ?? f.ig_nome ?? contato;
-    r.detalhes = [`Pedido feito pelo Direct do Instagram (${contato}).`, aDefinir.length ? `A definir: ${aDefinir.join(', ')}.` : null].filter(Boolean).join('\n');
+    r.detalhes = [
+      `Pedido feito pelo Direct do Instagram (${contato}).`,
+      aDefinir.length ? `A definir: ${aDefinir.join(', ')}.` : null,
+      // Resposta à pergunta aberta: vai para o "Comentário do cliente" do pedido, marcada, só quando ele respondeu
+      typeof r.detalhes === 'string' && r.detalhes ? `\n${MARCA_RESPOSTA_LIVRE}\n${r.detalhes}` : null,
+    ].filter(Boolean).join('\n');
     const clienteId = await clienteDoFluxo(db, tenantId, r, f.cliente_id, `Contato pelo Instagram (${contato})`);
     // A verba vai para o pedido pelo resumo (é como o formulário faz)
     const verba = f.respostas.budget?.valor?.replace(/^B2[BC]:/, '');
@@ -412,6 +421,7 @@ function descreverPergunta(p: PerguntaFluxo, opcoes: OpcaoFluxo[]): string {
   const cat = perguntaDoCatalogo(p.chave)!;
   const formato: Record<string, string> = {
     texto: 'texto livre curto',
+    texto_longo: 'texto livre',
     email: 'e-mail',
     telefone: 'telefone com DDD, só dígitos',
     data: 'data no formato AAAA-MM-DD (se o cliente não disser o ano, use a próxima ocorrência da data a partir de hoje)',
@@ -421,6 +431,9 @@ function descreverPergunta(p: PerguntaFluxo, opcoes: OpcaoFluxo[]): string {
   return `- chave "${p.chave}" (${cat.rotulo}): ${formato[cat.tipo]}`;
 }
 
+/** Pergunta aberta (dúvidas e observações): fora do que a IA preenche */
+const perguntaAberta = (p: PerguntaFluxo) => perguntaDoCatalogo(p.chave)?.tipo === 'texto_longo';
+
 interface Interpretacao {
   intencao: 'resposta' | 'nao_sabe' | 'cancelar' | 'outro_assunto';
   valor: string;
@@ -429,7 +442,7 @@ interface Interpretacao {
 
 /** IA: entende a resposta do cliente à pergunta atual (e o que mais ele já tiver dito sobre as próximas). */
 async function interpretarComIa(atual: PerguntaFluxo, pendentes: PerguntaFluxo[], opcoes: OpcoesFluxo, respostas: RespostasFluxo, mensagem: string, hoje: string): Promise<Interpretacao> {
-  const outras = pendentes.filter((p) => p.chave !== atual.chave);
+  const outras = pendentes.filter((p) => p.chave !== atual.chave && !perguntaAberta(p));
   return openAiJson<Interpretacao>({
     sistema: [
       'Você ajuda um buffet a coletar os dados de um pedido de orçamento pelo Direct do Instagram, uma pergunta por vez.',
@@ -484,7 +497,7 @@ async function detectarPedido(mensagens: string[], perguntas: PerguntaFluxo[], o
     ].join('\n'),
     usuario: [
       `Hoje é ${hoje}.`,
-      `Perguntas do pedido:\n${perguntas.map((p) => descreverPergunta(p, opcoesDaPergunta(p.chave, opcoes, {}))).join('\n')}`,
+      `Perguntas do pedido:\n${perguntas.filter((p) => !perguntaAberta(p)).map((p) => descreverPergunta(p, opcoesDaPergunta(p.chave, opcoes, {}))).join('\n')}`,
       `Mensagens do cliente (da mais antiga para a mais recente):\n${mensagens.map((m) => `"""${m.slice(0, 800)}"""`).join('\n')}`,
     ].join('\n\n'),
     nomeSchema: 'deteccao_pedido',
@@ -513,6 +526,11 @@ async function detectarPedido(mensagens: string[], perguntas: PerguntaFluxo[], o
 /** A resposta do cliente à pergunta atual: sem IA quando é direta ("15/03", "150", "2"); senão, pela IA. */
 async function interpretar(f: FluxoLinha, atual: PerguntaFluxo, opcoes: OpcoesFluxo, mensagem: string, hoje: string): Promise<Interpretacao | null> {
   const cat = perguntaDoCatalogo(atual.chave)!;
+  if (cat.tipo === 'texto_longo') {
+    // Pergunta aberta: o que o cliente escrever é a resposta (uma dúvida também), sem IA
+    const livre = respostaLivre(mensagem);
+    return { intencao: livre.intencao === 'nada' ? 'nao_sabe' : livre.intencao, valor: livre.valor, extras: [] };
+  }
   const opc = opcoesDaPergunta(atual.chave, opcoes, f.respostas);
   const simples = interpretarSimples(cat.tipo, mensagem, opc, hoje);
   if (simples && validarValor(cat.tipo, simples, opc, hoje).ok) return { intencao: 'resposta', valor: simples, extras: [] };
@@ -561,7 +579,7 @@ async function responderNoFluxo(tenantId: string, fluxoId: string, mensagem: str
   const opc = opcoesDaPergunta(atual.chave, opcoes, f.respostas);
   let respostas: RespostasFluxo = { ...f.respostas };
   if (r.intencao === 'nao_sabe') {
-    respostas[atual.chave] = { valor: null, rotulo: A_DEFINIR };
+    respostas[atual.chave] = { valor: null, rotulo: cat.tipo === 'texto_longo' ? SEM_DETALHES : A_DEFINIR };
   } else {
     const v = validarValor(cat.tipo, r.valor, opc, hoje);
     if (v.ok) {

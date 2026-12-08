@@ -229,6 +229,34 @@ export async function enviarMensagemInstagram(
   return { mid: j.message_id ?? null };
 }
 
+/**
+ * Mensagem que só traz um template vazio, sem texto. O Instagram manda uma dessas junto de algumas mensagens do
+ * cliente (visto com um número de telefone: chega o texto e, à parte, um template `generic` sem elementos). Não há o
+ * que mostrar no Inbox, e não pode contar como resposta do cliente no fluxo de proposta. Função pura.
+ */
+export function mensagemVazia(m: { text?: string; is_unsupported?: boolean; attachments?: { type?: string; payload?: Record<string, unknown> }[] }): boolean {
+  if (m.text?.trim() || m.is_unsupported || !m.attachments?.length) return false;
+  return m.attachments.every((a) => {
+    if (a.type !== 'template') return false;
+    const p = a.payload ?? {};
+    if (p.url || p.title) return false;
+    const elementos = (p.generic as { elements?: unknown[] } | undefined)?.elements;
+    return Object.keys(p).every((k) => k === 'generic') && (!elementos || elementos.length === 0);
+  });
+}
+
+/**
+ * Apresentação do atendimento automático junto da 1ª mensagem (uma saudação só, numa mensagem). Fica numa mensagem à
+ * parte, antes, só quando as duas juntas passam de `limitePrimeira` ou não há mensagem para acompanhar. Função pura.
+ */
+export function comApresentacao(apresentacao: string, mensagens: string[], limitePrimeira = LIMITE_TEXTO_INSTAGRAM): string[] {
+  const texto = apresentacao.trim();
+  if (!texto) return mensagens;
+  if (!mensagens.length) return [texto];
+  const junta = `${texto}\n\n${mensagens[0]}`;
+  return junta.length <= limitePrimeira ? [junta, ...mensagens.slice(1)] : [texto, ...mensagens];
+}
+
 /** Baixa um anexo do Direct (URL temporária do CDN da Meta), até `limite` bytes. */
 export async function baixarAnexoInstagram(url: string, limite: number): Promise<{ conteudo: Uint8Array; tipo: string } | null> {
   let u: URL;

@@ -51,7 +51,7 @@ const condicao = (chave: string) => {
   </div>
 
   <h4 class="fluxo-sub">Perguntas</h4>
-  <p class="field-hint">São as perguntas obrigatórias do formulário de captação. Ligue as que o fluxo deve fazer, ajuste o texto e a ordem. As de escolha vão com as opções numeradas (ocasiões e espaços vêm do seu cadastro).</p>
+  <p class="field-hint">São as perguntas obrigatórias do formulário de captação. Ligue as que o fluxo deve fazer, ajuste o texto e a ordem. "Dúvidas e observações" é uma pergunta aberta: o cliente escreve o que quiser e a resposta entra no Comentário do cliente do pedido. As de escolha vão com as opções numeradas (ocasiões e espaços vêm do seu cadastro).</p>
   <ol class="fluxo-perguntas" data-fluxo-lista>
     {lista.map(({ cat, texto, ligada }) => (
       <li class:list={['fluxo-pergunta', { desligada: !ligada }]} data-chave={cat.chave}>

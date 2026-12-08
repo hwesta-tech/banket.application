@@ -19,6 +19,7 @@ import {
   baixarAnexoInstagram,
   enviarMensagemInstagram,
   janelaInstagram,
+  mensagemVazia,
   perfilContatoInstagram,
   type ContatoInstagram,
 } from '../../lib/instagram';
@@ -45,7 +46,7 @@ const ROTULO_ANEXO: Record<string, string> = {
 
 interface AnexoMeta {
   type?: string;
-  payload?: { url?: string; title?: string };
+  payload?: { url?: string; title?: string; generic?: { elements?: unknown[] } };
 }
 
 export interface EventoDirect {
@@ -129,6 +130,9 @@ export async function processarEventoDirect(evento: EventoDirect): Promise<'ok' 
     );
     return 'ok';
   }
+
+  // Template vazio que o Instagram manda junto de certas mensagens (ex.: telefone): nada a mostrar nem a responder
+  if (mensagemVazia(m)) return 'ignorado';
 
   const eco = Boolean(m.is_echo);
   const contato = String((eco ? ev.recipient?.id : ev.sender?.id) ?? '');

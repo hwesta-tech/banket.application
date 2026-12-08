@@ -1,7 +1,8 @@
 // Mensagens automáticas no Direct do Instagram (fluxo de proposta e atendimento automático): envio, apresentação e
 // limite do plano. Regras da Meta: só dentro das 24 h da última mensagem do cliente e nunca com a tag HUMAN_AGENT (que é
-// só para resposta escrita por uma pessoa). A 1ª mensagem automática de cada conversa vai precedida da apresentação
-// (texto por conta, em instagram_fluxo_config.apresentacao), para o cliente saber que fala com um atendimento automático.
+// só para resposta escrita por uma pessoa). A 1ª mensagem automática de cada conversa começa pela apresentação
+// (texto por conta, em instagram_fluxo_config.apresentacao; na mesma mensagem, ou numa à parte quando as duas não cabem
+// juntas), para o cliente saber que fala com um atendimento automático.
 // Cada mensagem é gravada como saída `automatica` (selo "Automática" no Inbox) e conta no limite mensal do plano.
 import { z } from 'zod';
 import { withTenant, type Db } from '../../lib/db';
@@ -10,6 +11,8 @@ import { limite } from '../../lib/planos/gating';
 import {
   ErroInstagram,
   LIMITE_TEXTO_INSTAGRAM,
+  LIMITE_TEXTO_TEMPLATE,
+  comApresentacao,
   enviarMensagemInstagram,
   inscreverWebhook,
   janelaInstagram,
@@ -92,7 +95,7 @@ export async function usoAutomacaoNoMes(db: Db): Promise<number> {
 }
 
 /**
- * Envia as mensagens, uma a uma, dentro da janela de 24 h e do limite do plano, com a apresentação antes da 1ª
+ * Envia as mensagens, uma a uma, dentro da janela de 24 h e do limite do plano, com a apresentação no começo da 1ª
  * automática da conversa. Grava cada uma como saída `automatica` (o eco do Instagram não duplica).
  */
 export async function enviarAutomaticas(
@@ -129,8 +132,12 @@ export async function enviarAutomaticas(
   if (janelaInstagram(ctx.ig_ultima_entrada_em) !== 'aberta') return 'janela';
 
   const variaveis = { empresa: ctx.empresa, nome_cliente: nomeCliente(nomeInformado, ctx) };
-  const mensagens = textos.map((t) => aplicar(t, variaveis)).filter(Boolean);
-  if (!ctx.ig_apresentou_em && ctx.apresentacao) mensagens.unshift(aplicar(ctx.apresentacao, variaveis));
+  let mensagens = textos.map((t) => aplicar(t, variaveis)).filter(Boolean);
+  if (!ctx.ig_apresentou_em && ctx.apresentacao) {
+    // Só a 1ª mensagem leva a apresentação; se ela for também a dos botões do template, vale o limite do template
+    const limitePrimeira = mensagens.length === 1 && botoes?.tipo === 'template' ? LIMITE_TEXTO_TEMPLATE : LIMITE_TEXTO_INSTAGRAM;
+    mensagens = comApresentacao(aplicar(ctx.apresentacao, variaveis), mensagens, limitePrimeira);
+  }
   const max = await limite(tenantId, RECURSO_PLANO);
   if (ctx.uso + mensagens.length > max) return 'limite';
 
