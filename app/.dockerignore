@@ -1,19 +1,15 @@
-# Fora do contexto do build: segredos, dependências do host, dados coletados e o que não entra na imagem
+# Fora do contexto do build (o contexto é app/): segredos, dependências do host e o que não entra na imagem
 .env
 .env.*
 !.env.example
-.git
 node_modules
 dist
 .astro
 .vitest
 test-results
 playwright-report
-base
-scrapping
-site
-help
 design-system
+backlog
 *.md
 !README.md
 .deploy-ativo

@@ -2,7 +2,8 @@
 
 Base de conhecimento do Banket em **<https://app.banket.com.br/ajuda/>**, só para quem está logado no app.
 
-Cada comando abaixo indica **de onde rodar**: a raiz do repositório (`/var/www/banket`) ou `help/`.
+Cada comando abaixo indica **de onde rodar**: `app/` (`/var/www/banket/app`, onde fica o `Makefile` com os alvos
+`make help-*`), a raiz do repositório (`/var/www/banket`) ou `help/`.
 
 ## Como funciona
 
@@ -34,10 +35,10 @@ usuário ou suspender a empresa leva até 1 minuto para valer na ajuda. Atualiza
 Pré-requisitos: Docker com Compose v2, o app já publicado com a rota `/api/ajuda/sessao` (`make deploy`) e acesso
 root ao Nginx.
 
-**1.1 Contêiner** — na raiz:
+**1.1 Contêiner** — em `app/`:
 
 ```bash
-make help-deploy            # ou: bash help/scripts/deploy.sh
+make help-deploy            # ou, da raiz: bash help/scripts/deploy.sh
 ```
 
 Na primeira vez, as duas últimas checagens (endereço público) falham, porque o Nginx ainda não conhece `/ajuda/`.
@@ -69,7 +70,7 @@ No navegador: entre no app, clique em **Ajuda** no menu lateral, abra um artigo 
 ## 2. Regenerar depois de alterar o conteúdo
 
 1. Edite ou crie os `.md` e as imagens em `help/support/` (veja a seção 3).
-2. Na raiz:
+2. Em `app/`:
 
    ```bash
    make help-deploy
@@ -132,14 +133,14 @@ e acrescente a entrada em `help/support/_categorias.yml` com `icone` (nome de um
 
 ## 4. Atualizar o layout
 
-- **Cores, fontes e tokens** vêm do design system do Banket. Quando ele mudar (`src/styles/tokens.css` do app), em
+- **Cores, fontes e tokens** vêm do design system do Banket. Quando ele mudar (`app/src/styles/tokens.css`), em
   `help/site/`:
 
   ```bash
   npm run sync:tokens
   ```
 
-  e publique (`make help-deploy`, na raiz). As regras são as mesmas do app: só aliases semânticos, pesos 400 e 500,
+  e publique (`make help-deploy`, em `app/`). As regras são as mesmas do app: só aliases semânticos, pesos 400 e 500,
   ícones Tabler.
 - **Estrutura** (protótipo do Claude Design): se o design for refeito e reexportado para `help/central-ajuda/`, abra
   o `Central de Ajuda.dc.html` num navegador e compare tela a tela (Início, Categoria, Artigo). Leve as mudanças para:
@@ -185,10 +186,10 @@ link ou imagem não resolver.
 
 ## 7. Rollback
 
-Na raiz:
+Em `app/`:
 
 ```bash
-make help-rollback       # ou: bash help/scripts/rollback.sh
+make help-rollback       # ou, da raiz: bash help/scripts/rollback.sh
 ```
 
 Volta o contêiner para `banket-help:previous` (a imagem do deploy anterior). Rodar de novo desfaz o rollback. Para ir
@@ -206,14 +207,14 @@ responder 502 em `/ajuda/` para quem está logado; o resto do app segue normal.
 - Confira a verificação com o cookie do navegador (DevTools › Application › Cookies › `banket_sessao`):
   `curl -s -o /dev/null -w '%{http_code}\n' -H 'Cookie: banket_sessao=<valor>' http://127.0.0.1:5168/api/ajuda/sessao`
   (5168 = blue, 5169 = green; a cor ativa está em `.deploy-ativo`). Deve dar 200.
-- 404 aí = o app no ar ainda não tem a rota: rode `make deploy` na raiz.
+- 404 aí = o app no ar ainda não tem a rota: rode `make deploy` em `app/`.
 - Um redirect guardado pela Cloudflare: confira se a resposta do 302 tem `Cache-Control: no-store` (o bloco
   `@ajuda_login`); se tiver sido publicado sem ele, faça um purge de `app.banket.com.br/ajuda/*` na Cloudflare.
 
 **Vai para /conta-suspensa** — a empresa da sessão está suspensa no Manager (mesma regra do app).
 
 **502 Bad Gateway em /ajuda/**
-- O contêiner caiu ou não subiu: `docker ps --filter name=banket-help` e `make help-logs` (na raiz).
+- O contêiner caiu ou não subiu: `docker ps --filter name=banket-help` e `make help-logs` (em `app/`).
 - Porta errada no Nginx: deve ser `127.0.0.1:5175`, a mesma do `help/docker-compose.yml`.
 - 500 em vez de 502 costuma ser a verificação: veja `sudo tail /var/log/nginx/error.log` (`auth request unexpected status`).
 
@@ -222,7 +223,7 @@ responder 502 em `/ajuda/` para quem está logado; o resto do app segue normal.
 - A imagem precisa estar numa linha sozinha (com linha em branco antes e depois) para virar figura com legenda.
 
 **A busca não encontra um artigo novo**
-- O índice só é gerado no build: rode `make help-deploy` (na raiz).
+- O índice só é gerado no build: rode `make help-deploy` (em `app/`).
 - O navegador pode estar com o `pagefind-entry.json` antigo: recarregue com Ctrl+F5.
 - No `npm run dev` a busca nunca funciona (seção 5).
 

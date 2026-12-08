@@ -2,7 +2,7 @@
 # Publica a Central de Ajuda: valida o conteúdo, gera a imagem e troca o contêiner.
 # Não toca no app (blue-green), no Postgres nem no Nginx.
 #
-# Uso (de qualquer diretório):  help/scripts/deploy.sh      ou, da raiz:  make help-deploy
+# Uso (de qualquer diretório):  help/scripts/deploy.sh      ou, de app/:  make help-deploy
 set -euo pipefail
 
 HELP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

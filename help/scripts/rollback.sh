@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Volta a Central de Ajuda para a imagem anterior ao último deploy (banket-help:previous).
-# Uso:  help/scripts/rollback.sh      ou, da raiz:  make help-rollback
+# Uso:  help/scripts/rollback.sh      ou, de app/:  make help-rollback
 set -euo pipefail
 
 HELP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

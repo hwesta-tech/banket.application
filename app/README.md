@@ -18,6 +18,9 @@ Produção: <https://app.banket.com.br>. Deploy e operação da VPS estão no [D
 
 Pré-requisitos: Docker e Node 22+ (Node só é necessário para testes e checagem de tipos no host).
 
+O SaaS fica em `app/` dentro do repositório (`site/`, `help/` e `busca/` são projetos à parte, na raiz): rode os
+comandos abaixo em `app/`.
+
 ```bash
 cp .env.example .env              # preencha JWT_SECRET: openssl rand -base64 48
 npm install                       # dependências no host (testes, astro check)

@@ -14,9 +14,10 @@ yarn-error.log*
 pnpm-debug.log*
 
 
-# environment variables
+# environment variables (inclusive cópias de segurança do .env; só o exemplo é versionado)
 .env
-.env.production
+.env.*
+!.env.example
 
 # cor ativa do deploy blue-green (só na VPS)
 .deploy-ativo
@@ -31,7 +32,7 @@ Makefile
 .idea/
 
 # uploads locais
-/uploads/
+/app/uploads/
 
 # testes e2e
 test-results/
@@ -39,7 +40,7 @@ playwright-report/
 
 # design system: material bruto de origem (capturas do legado e fontes duplicadas, ~21 MB); o que vale está em
 # tokens/, components/, ui_kits/, guidelines/ e assets/
-design-system/uploads/
+app/design-system/uploads/
 scrapping/
 base/
 # imagens e planilhas coletadas dos sites dos buffets (Banket Busca); ficam só na VPS
@@ -47,4 +48,4 @@ base/
 /sites.csv
 
 # backlogs gerados no Figma (capturas e listas de ajustes; ficam só na VPS)
-/backlog/
+/app/backlog/

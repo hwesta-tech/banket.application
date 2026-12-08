@@ -9,7 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 HOST="${DEPLOY_HOST:-synka-main}"
-DIR="${DEPLOY_DIR:-/var/www/banket}"
+DIR="${DEPLOY_DIR:-/var/www/banket/app}"
 URL="${DEPLOY_URL:-https://app.banket.com.br}"
 
 passo() { printf '\n\033[1;34m→ %s\033[0m\n' "$*"; }
@@ -51,10 +51,11 @@ TMP="$(mktemp -d)"
 limpar() { git worktree remove --force "$TMP/wt" >/dev/null 2>&1 || true; rm -rf "$TMP"; }
 trap limpar EXIT
 git worktree add -q --detach "$TMP/wt" HEAD
-ln -s "$PWD/node_modules" "$TMP/wt/node_modules"
-(cd "$TMP/wt" && npm run build >"$TMP/build.log" 2>&1) || { tail -30 "$TMP/build.log"; erro "Build falhou. Nada foi enviado para produção."; }
+# O SaaS fica em app/ dentro do repositório (site/, help/ e busca/ são projetos à parte)
+ln -s "$PWD/node_modules" "$TMP/wt/app/node_modules"
+(cd "$TMP/wt/app" && npm run build >"$TMP/build.log" 2>&1) || { tail -30 "$TMP/build.log"; erro "Build falhou. Nada foi enviado para produção."; }
 echo "build ok"
-(cd "$TMP/wt" && npm test >"$TMP/test.log" 2>&1) || { tail -30 "$TMP/test.log"; erro "Testes falharam. Nada foi enviado para produção."; }
+(cd "$TMP/wt/app" && npm test >"$TMP/test.log" 2>&1) || { tail -30 "$TMP/test.log"; erro "Testes falharam. Nada foi enviado para produção."; }
 echo "testes ok"
 
 # 3. Atualiza a VPS: sobe a cor inativa, troca o Nginx quando ela responder, para a antiga

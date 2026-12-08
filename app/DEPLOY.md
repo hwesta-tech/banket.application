@@ -15,7 +15,9 @@ Produção: `https://app.banket.com.br` — Docker Compose (`docker-compose.prod
 
 ## Fluxo do dia a dia
 
-O `Makefile` fica fora do git: cada ambiente tem o seu, e `make deploy` faz a coisa certa em cada um.
+O SaaS fica em `app/` dentro do repositório (`site/`, `help/` e `busca/` são projetos à parte, na raiz). O `Makefile` e o
+`.env` ficam em `app/`, fora do git: cada ambiente tem o seu, e `make deploy` faz a coisa certa em cada um. Todos os
+comandos abaixo rodam em `app/`.
 
 **No Mac (dev):**
 
@@ -28,7 +30,7 @@ make rollback    # volta para a versão anterior, se algo der errado
 Recusa o deploy se houver commits não enviados, valida build + testes do commit numa cópia limpa,
 roda o blue-green na VPS por SSH e confere a URL pública.
 
-**Na VPS** (`ssh synka-main`, `cd /var/www/banket`):
+**Na VPS** (`ssh synka-main`, `cd /var/www/banket/app`):
 
 ```bash
 make deploy      # git pull + blue-green aqui mesmo (sem a validação de build/testes do Mac)
@@ -63,12 +65,12 @@ logs:
 psql:
 	$(DC) exec postgres psql -U banket_user banket_db
 
-# Central de Ajuda (help/, ver help/DEPLOY.md)
+# Central de Ajuda (../help/, ver ../help/DEPLOY.md)
 help-deploy:
-	@bash help/scripts/deploy.sh
+	@bash ../help/scripts/deploy.sh
 
 help-rollback:
-	@bash help/scripts/rollback.sh
+	@bash ../help/scripts/rollback.sh
 
 help-logs:
 	docker logs -f --tail 100 banket-help
@@ -88,7 +90,7 @@ inicialização do container). E o `make rollback` volta o código, mas **não**
 
 ```bash
 git clone git@github.com:hwesta-tech/banket.application.git /var/www/banket
-cd /var/www/banket
+cd /var/www/banket/app
 cp .env.example .env
 # Edite o .env: senhas fortes para POSTGRES_PASSWORD e APP_DB_PASSWORD,
 # JWT_SECRET (openssl rand -base64 48), APP_URL=https://app.banket.com.br, RESEND_API_KEY
@@ -128,7 +130,7 @@ bash scripts/deploy-remoto.sh     # primeira subida
 ## Útil (na VPS)
 
 ```bash
-cd /var/www/banket
+cd /var/www/banket/app
 alias dc='docker compose -f docker-compose.prod.yml'
 cat .deploy-ativo                  # cor no ar
 dc ps

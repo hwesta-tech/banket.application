@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const origem = path.resolve(process.cwd(), '../../src/styles/tokens.css');
+const origem = path.resolve(process.cwd(), '../../app/src/styles/tokens.css');
 const destino = path.resolve(process.cwd(), 'src/styles/tokens.css');
 const css = fs.readFileSync(origem, 'utf8');
 const inicio = css.indexOf('/* Banket — color tokens');
