@@ -43,7 +43,7 @@ make psql
 Makefile da VPS (se precisar recriar; as linhas de comando começam com TAB):
 
 ```make
-.PHONY: deploy rollback status logs psql help-deploy help-rollback help-logs
+.PHONY: deploy rollback status logs psql help-deploy help-rollback help-logs busca-deploy busca-rollback busca-logs
 
 DC = docker compose -f docker-compose.prod.yml
 
@@ -74,6 +74,17 @@ help-rollback:
 
 help-logs:
 	docker logs -f --tail 100 banket-help
+
+# Banket Busca (../busca/): vitrine pública em contêiner próprio (banket-busca); gera a imagem e troca só ele
+busca-deploy:
+	@bash ../busca/scripts/deploy.sh
+
+# Banket Busca: volta para a imagem anterior (rodar de novo desfaz)
+busca-rollback:
+	@bash ../busca/scripts/rollback.sh
+
+busca-logs:
+	docker logs -f --tail 100 banket-busca
 ```
 
 ## ⚠ Migrations precisam ser compatíveis com a versão anterior
@@ -140,11 +151,19 @@ dc exec postgres psql -U banket_user banket_db
 
 ## Banket Busca (busca.banket.com.br)
 
-Mesmo app e mesmo upstream (`banket_app`): o host do Busca serve só a vitrine pública; as telas internas e de cadastro
-ficam em `app.banket.com.br` (no host do Busca, o middleware redireciona para o app).
+A vitrine pública é um app à parte (`../busca`, contêiner `banket-busca` em `127.0.0.1:5176`), fora do blue-green do
+SaaS; as telas internas e de cadastro ficam em `app.banket.com.br`. Runbook completo em [busca/README.md](../busca/README.md).
+
+- Publicar: `make busca-deploy` (gera a imagem, troca o contêiner e confere; a vitrine fica fora do ar por poucos
+  segundos). Voltar: `make busca-rollback`. Logs: `make busca-logs`.
+- O Busca importa código de `app/src`: mudou `lib/busca/*`, `BuffetCard`, `CampoCidade`, `busca.css` ou `global.css`?
+  Rode `make deploy` **e** `make busca-deploy`.
+- Ordem quando o commit traz migration ou rota interna nova para a vitrine: primeiro `make deploy`, depois `make busca-deploy`.
+- `.env` (este, de `app/`): `BUSCA_DB_PASSWORD` (senha do papel de banco `banket_busca`; o `migrate.mjs` liga o login
+  na subida do SaaS) e `BUSCA_INTERNO_KEY` (chamadas internas busca → SaaS). Gere com `openssl rand -hex 32`.
 
 - DNS: registro `busca` no Cloudflare (proxy ligado).
-- Nginx: `/etc/nginx/sites-enabled/busca.banket.com.br.conf` (mesmo `location /` do app, proxy para `banket_app`);
+- Nginx: `/etc/nginx/sites-enabled/busca.banket.com.br.conf` (proxy para `127.0.0.1:5176`; modelo em `busca/deploy/nginx.conf`);
   HTTPS pelo Certbot (`certbot --nginx -d busca.banket.com.br`).
 - `.env`: `BUSCA_URL=https://busca.banket.com.br` e `COOKIE_DOMAIN=.banket.com.br` (a sessão vale nos dois hosts).
   Mudou o `.env`? `make deploy` recria os contêineres (um `docker restart` não relê as variáveis).

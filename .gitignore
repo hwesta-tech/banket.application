@@ -44,7 +44,14 @@ app/design-system/uploads/
 scrapping/
 base/
 # imagens e planilhas coletadas dos sites dos buffets (Banket Busca); ficam só na VPS
-/busca/
+# Banket Busca (app em busca/): dependências, build, estáticos copiados de app/public (scripts/sync-comum.mjs)
+# e os dados de coleta, que ficam fora do git
+/busca/node_modules/
+/busca/dist/
+/busca/.astro/
+/busca/public/
+/busca/dados/
+/busca/imagens/
 /sites.csv
 
 # backlogs gerados no Figma (capturas e listas de ajustes; ficam só na VPS)

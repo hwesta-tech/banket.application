@@ -21,7 +21,8 @@ iniciarAgendador();
 // /api/webhooks/* recebe os webhooks do Resend (assinatura Svix conferida na própria rota)
 // /p/* é a pesquisa de satisfação respondida pelo cliente (link com token)
 // /busca-media/* serve só as fotos públicas do Banket Busca; /api/vitrine/* é a API pública da vitrine
-const PUBLIC_PREFIXES = ['/auth/', '/f/', '/p/', '/api/public/', '/api/hwesta/', '/api/webhooks/', '/print/', '/_astro/', '/_image', '/busca-media/', '/api/vitrine/'];
+// /api/interno/* é chamado pelo app da vitrine (../busca) pela rede do compose: chave própria na rota (lib/interno)
+const PUBLIC_PREFIXES = ['/auth/', '/f/', '/p/', '/api/public/', '/api/hwesta/', '/api/webhooks/', '/api/interno/', '/print/', '/_astro/', '/_image', '/busca-media/', '/api/vitrine/'];
 const PUBLIC_EXACT = new Set(['/api/health', '/termos', '/privacidade']);
 const ROTA_SESSAO_AJUDA = '/api/ajuda/sessao';
 

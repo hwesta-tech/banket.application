@@ -1,0 +1,12 @@
+---
+// Página do local (/buffets-em/sao-paulo-sp/): todos os buffets da cidade, com links para categorias e bairros.
+import PaginaLocal from '@/components/PaginaLocal.astro';
+import { resolverPagina } from '@/server/locais';
+import { caminhoVitrine } from '@app/lib/busca/url';
+
+const r = await resolverPagina(Astro.url, { cidade: Astro.params.cidade });
+if (r.acao === 'nao-existe') return new Response(null, { status: 404 });
+if (r.acao === 'redirecionar') return Astro.redirect(caminhoVitrine(r.caminho), 301);
+---
+
+<PaginaLocal dados={r} />

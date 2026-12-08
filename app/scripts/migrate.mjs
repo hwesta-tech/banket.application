@@ -16,6 +16,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const connectionString = process.env.DATABASE_URL_SYSTEM;
 const appUser = process.env.APP_DB_USER || 'banket_app';
 const appPassword = process.env.APP_DB_PASSWORD;
+// Papel da vitrine pública do Banket Busca (../busca): criado NOLOGIN pela migration 064; a senha vem do .env
+const buscaPassword = process.env.BUSCA_DB_PASSWORD;
 const withSeeds = process.argv.includes('--seed');
 
 if (!connectionString) {
@@ -106,6 +108,21 @@ async function ensureAppRole() {
   console.log(`[migrate] papel da aplicação "${appUser}" pronto`);
 }
 
+// Liga o LOGIN do papel banket_busca com a senha do .env (o papel e os GRANTs são da migration 064)
+async function ensureBuscaRole() {
+  const { rows } = await client.query("SELECT 1 FROM pg_roles WHERE rolname = 'banket_busca'");
+  if (!rows.length) return;
+  if (!buscaPassword) {
+    console.warn('[migrate] BUSCA_DB_PASSWORD não definida: o papel banket_busca segue sem login (a vitrine separada não conecta).');
+    return;
+  }
+  const { rows: [{ sql }] } = await client.query("SELECT format('ALTER ROLE banket_busca LOGIN PASSWORD %L', $1::text) AS sql", [buscaPassword]);
+  await client.query(sql);
+  const { rows: [{ db }] } = await client.query('SELECT current_database() AS db');
+  await client.query(`GRANT CONNECT ON DATABASE "${db}" TO banket_busca`);
+  console.log('[migrate] papel da vitrine "banket_busca" pronto');
+}
+
 try {
   await client.connect();
   // Uma subida por vez (blue e green juntas, rollback no meio de um deploy): a outra espera aqui e depois só confere
@@ -114,6 +131,7 @@ try {
   await applyDir(path.join(root, 'db/migrations'), 'schema_migrations');
   if (withSeeds) await applyDir(path.join(root, 'db/seeds'), 'schema_seeds');
   await ensureAppRole();
+  await ensureBuscaRole();
   console.log('[migrate] ok');
 } catch {
   process.exitCode = 1;

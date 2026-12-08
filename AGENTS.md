@@ -7,9 +7,9 @@
 | `app/` | Plataforma SaaS (Astro SSR, migrations, scripts, testes, deploy blue-green). Produção em `app.banket.com.br`. Documentação completa em `app/CLAUDE.md` |
 | `site/` | Site institucional em HTML estático. Produção em `banket.com.br` (o Nginx serve `site/` direto, sem build) |
 | `help/` | Central de Ajuda (Astro + Pagefind, contêiner próprio `banket-help`). Produção em `app.banket.com.br/ajuda/`. Ver `help/DEPLOY.md` |
-| `busca/` | Banket Busca. Hoje só os dados de coleta (fora do git); a vitrine pública (`busca.banket.com.br`) ainda é servida por `app/` e será separada para cá |
+| `busca/` | Banket Busca: vitrine pública (Astro SSR, contêiner próprio `banket-busca`). Produção em `busca.banket.com.br`. Importa o código comum de `app/src` (alias `@app`). Ver `busca/README.md` |
 
-O `Makefile` e o `.env` ficam em `app/` (fora do git). Os alvos `make deploy`, `make status` e `make help-*` rodam de lá.
+O `Makefile` e o `.env` ficam em `app/` (fora do git). Os alvos `make deploy`, `make status`, `make help-*` e `make busca-*` rodam de lá.
 
 `base/`, `scrapping/` e `sites.csv` (dados coletados para o Banket Busca) ficam só na VPS, fora do git.
 

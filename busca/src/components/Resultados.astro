@@ -1,0 +1,200 @@
+---
+// Lista de resultados (busca e landings): título com a contagem, ordenação, filtros (lateral no desktop, gaveta no
+// celular), chips removíveis, cards, "Mostrar mais" e estado vazio com sugestões reais. A URL da busca fica na sessão
+// para o "Voltar aos resultados" do perfil voltar exatamente a ela.
+import Icon from '@app/components/ui/Icon.astro';
+import BuffetCard from '@app/components/busca/BuffetCard.astro';
+import Filtros from '@/components/Filtros.astro';
+import { ORDENS, POR_PAGINA, chipsDosFiltros, queryDaBusca, semFiltrosSecundarios, temFiltrosSecundarios, type Criterios } from '@app/lib/busca/filtros';
+import { rotuloEvento, rotuloRestricao, rotuloServico } from '@app/lib/busca/catalogos';
+import { caminhoVitrine } from '@app/lib/busca/url';
+import type { ResultadoBusca } from '@/server/publico';
+
+interface Props {
+  resultado: ResultadoBusca;
+  criterios: Criterios;
+  /** Título principal (h1) */
+  titulo?: string;
+  /** Texto de introdução abaixo do título (páginas de categoria e local) */
+  intro?: string;
+  /**
+   * Paginação com links reais (páginas de categoria e local): substitui o "Mostrar mais" da busca, que acumula as páginas.
+   * Caminhos já com o prefixo da vitrine.
+   */
+  paginacao?: { numero: number; total: number; anterior: string | null; proxima: string | null };
+  /**
+   * Página de categoria/local equivalente a uma busca (caminho sem o prefixo da vitrine), ou null. Os links de remover
+   * filtro e limpar levam direto a ela em vez de /buscar?tipo=… (que redirecionaria).
+   */
+  paginaDe?: (crit: Criterios) => string | null;
+  /** Cards sem os critérios na URL do perfil (páginas de categoria e local: o perfil já sabe voltar) */
+  cardsSemCriterios?: boolean;
+}
+const { resultado: r, criterios: c, titulo, intro, paginacao, paginaDe, cardsSemCriterios = false } = Astro.props;
+const url = (crit: Criterios) => {
+  const pagina = paginaDe?.(crit);
+  return pagina ? caminhoVitrine(pagina) : caminhoVitrine('/buscar') + queryDaBusca(crit);
+};
+const chips = chipsDosFiltros(c, { servico: rotuloServico, restricao: rotuloRestricao });
+const dataBR = c.data ? c.data.split('-').reverse().join('/') : null;
+const contagem = r.total === 0 ? 'Nenhum buffet encontrado' : r.total === 1 ? '1 buffet encontrado' : `${r.total} buffets encontrados`;
+const resumo = [
+  c.tipo ? rotuloEvento(c.tipo) : null,
+  r.cidade ? `${r.cidade.nome} · ${r.cidade.uf}` : null,
+  dataBR,
+  c.convidados ? `${c.convidados} convidados` : null,
+].filter(Boolean).join(' · ');
+const nFiltros = chips.length;
+const SUGESTOES: Record<string, { rotulo: string; icone: string; crit: Criterios }> = {
+  filtros: { rotulo: 'Sem os filtros escolhidos', icone: 'adjustments-horizontal', crit: semFiltrosSecundarios(c) },
+  data: { rotulo: 'Em qualquer data', icone: 'calendar', crit: { ...semFiltrosSecundarios(c), data: null } },
+  convidados: { rotulo: 'Sem o número de convidados', icone: 'users', crit: { ...semFiltrosSecundarios(c), convidados: null } },
+  raio: { rotulo: 'Até 50 km da cidade', icone: 'map-pin', crit: { ...semFiltrosSecundarios(c), raio: 50 } },
+};
+const descricaoVazio = `Nenhum buffet${r.cidade ? ` de ${r.cidade.nome}` : ''}${c.convidados ? ` atende ${c.convidados} convidados` : ' atende'}${c.tipo ? ` para ${rotuloEvento(c.tipo).toLowerCase()}` : ''}${dataBR ? ` em ${dataBR}` : ''} com esses filtros.`;
+---
+
+<div class="vr" data-resultados>
+  <div class="vr-cabeca">
+    <div>
+      <h1 class="vr-titulo">{titulo ?? contagem}</h1>
+      <p class="vr-meta">{titulo ? `${contagem}${resumo ? ` · ${resumo}` : ''}` : resumo || 'Todos os buffets publicados'}.</p>
+      {/* Nas páginas de categoria e local (com paginação própria) não há a explicação do ranking */}
+      {!paginacao && <details class="vr-como">
+        <summary>Como ordenamos os resultados</summary>
+        <p>
+          Mostramos primeiro os buffets mais relevantes para a sua busca: distância, avaliações, perfil completo, tempo de
+          resposta e atividade recente. Buffets que usam o Banket (selo Cliente Banket) recebem um impulso na ordem e podem
+          ocupar até três posições marcadas como <strong>Destaque</strong> no topo. Todo buffet que atende ao seu pedido
+          aparece na lista. Em "Melhor avaliados" e "Mais próximos" não há destaque nem impulso.
+        </p>
+      </details>}
+    </div>
+    <form class="vr-ordem" method="get" action={caminhoVitrine('/buscar')} data-ordem>
+      {[...new URLSearchParams(queryDaBusca({ ...c, ordem: 'relevancia', pagina: 1 }).slice(1))].map(([k, v]) => <input type="hidden" name={k} value={v} />)}
+      <label for="vr-ordem">Ordenar por</label>
+      <div class="field"><select id="vr-ordem" name="ordem">{ORDENS.map((o) => <option value={o.valor} selected={c.ordem === o.valor}>{o.rotulo}</option>)}</select></div>
+      <button type="submit" class="btn btn-outline btn-sm" data-sem-js>Ordenar</button>
+    </form>
+  </div>
+  {/* Introdução das páginas de categoria e local: largura toda, abaixo do cabeçalho */}
+  {intro && <p class="vr-intro">{intro}</p>}
+
+  <div class="vr-barra-movel">
+    <button type="button" class="btn btn-outline btn-md" data-abrir-filtros><Icon name="adjustments-horizontal" size={16} /> Filtros{nFiltros ? ` (${nFiltros})` : ''}</button>
+  </div>
+
+  {/* A faixa dos filtros sempre ocupa o espaço (sem salto na tela ao escolher ou limpar um filtro) */}
+  <ul class="vr-chips" aria-label="Filtros aplicados">
+    {chips.length > 0 ? (
+      <>
+        {chips.map((ch) => <li><a class="vr-chip" href={url(ch.sem)} aria-label={`Remover filtro ${ch.rotulo}`}>{ch.rotulo}<Icon name="x" size={14} /></a></li>)}
+        <li><a class="vr-chip" href={url(semFiltrosSecundarios(c))}>Limpar filtros</a></li>
+      </>
+    ) : (
+      <li class="vr-chips-vazio">Nenhum filtro selecionado</li>
+    )}
+  </ul>
+
+  <div class="vr-layout">
+    <aside class="vr-lateral" aria-label="Filtros">
+      <Filtros criterios={c} facetas={r.facetas} id="fl" temCidade={Boolean(r.cidade)} />
+    </aside>
+
+    <div>
+      {r.itens.length > 0 ? (
+        <>
+          <ul class="vh-grade-cards vr-grade">
+            {r.itens.map((item, i) => <li><BuffetCard item={item} criterios={cardsSemCriterios ? {} : c} primeiro={i < 2} /></li>)}
+          </ul>
+          {paginacao && paginacao.total > 1 && (
+            <nav class="vr-paginas" aria-label="Páginas de resultados">
+              {paginacao.anterior ? (
+                <a class="btn btn-outline btn-md" href={paginacao.anterior} rel="prev"><Icon name="chevron-left" size={16} /> Página anterior</a>
+              ) : <span />}
+              <span class="vr-meta tabular">Página {paginacao.numero} de {paginacao.total}</span>
+              {paginacao.proxima ? (
+                <a class="btn btn-outline btn-md" href={paginacao.proxima} rel="next">Próxima página <Icon name="chevron-right" size={16} /></a>
+              ) : <span />}
+            </nav>
+          )}
+          {!paginacao && r.temMais && (
+            <div class="vr-mais">
+              <a class="btn btn-outline btn-md" href={url({ ...c, pagina: c.pagina + 1 })} rel="next">
+                <Icon name="chevron-down" size={16} /> Mostrar mais {Math.min(POR_PAGINA, r.total - r.itens.length)} buffets
+              </a>
+            </div>
+          )}
+        </>
+      ) : (
+        <div class="vr-vazio">
+          <span class="vh-categoria-ico"><Icon name="search" size={22} /></span>
+          <h2 class="vr-titulo">Nenhum buffet encontrado para essa busca</h2>
+          <p class="vr-meta">{descricaoVazio}</p>
+          {r.sugestoes.length > 0 && (
+            <>
+              <p class="eyebrow">Tente ampliar a busca</p>
+              <ul class="vr-sugestoes">
+                {r.sugestoes.map((s) => (
+                  <li><a class="vr-sugestao" href={url(SUGESTOES[s.chave].crit)}><span><Icon name={SUGESTOES[s.chave].icone} size={18} /> {SUGESTOES[s.chave].rotulo}</span><span class="tag tag-sage tag-sm tabular">{s.total}</span></a></li>
+                ))}
+              </ul>
+            </>
+          )}
+          {(temFiltrosSecundarios(c) || c.data || c.convidados || c.tipo) && (
+            <a class="btn btn-outline btn-md" href={caminhoVitrine('/buscar') + queryDaBusca({ cidade: c.cidade })}><Icon name="refresh" size={16} /> Limpar todos os filtros</a>
+          )}
+        </div>
+      )}
+    </div>
+  </div>
+
+  <dialog class="vf-gaveta" aria-labelledby="vf-gaveta-titulo" data-gaveta-filtros>
+    <div class="vf-gaveta-cabeca">
+      <span id="vf-gaveta-titulo">Filtros</span>
+      <button type="button" class="btn btn-ghost btn-sm" data-fechar-filtros aria-label="Fechar"><Icon name="x" size={18} /></button>
+    </div>
+    <div class="vf-gaveta-corpo">
+      <Filtros criterios={c} facetas={r.facetas} id="fg" temCidade={Boolean(r.cidade)} />
+    </div>
+    <div class="vf-gaveta-rodape">
+      <a class="btn btn-outline btn-large" href={url(semFiltrosSecundarios(c))}>Limpar</a>
+      <button type="button" class="btn btn-primary btn-large" data-aplicar-gaveta>Ver buffets</button>
+    </div>
+  </dialog>
+
+</div>
+
+<script>
+  const raiz = document.querySelector<HTMLElement>('[data-resultados]');
+  if (raiz) {
+    // Com JavaScript, filtros e ordenação aplicam na hora (o botão fica para quem não tem JS)
+    raiz.querySelectorAll<HTMLElement>('[data-sem-js]').forEach((el) => (el.hidden = true));
+    const enviar = (form: HTMLFormElement) => {
+      const dados = new FormData(form);
+      const p = new URLSearchParams();
+      for (const [k, v] of dados) if (typeof v === 'string' && v !== '') p.append(k, v);
+      window.location.assign(`${form.action}${p.toString() ? `?${p}` : ''}`);
+    };
+    raiz.querySelectorAll<HTMLFormElement>('.vr-lateral [data-filtros], [data-ordem]').forEach((form) => {
+      form.addEventListener('change', () => enviar(form));
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        enviar(form);
+      });
+    });
+
+    // Gaveta de filtros (celular)
+    const gaveta = raiz.querySelector<HTMLDialogElement>('[data-gaveta-filtros]')!;
+    raiz.querySelector('[data-abrir-filtros]')?.addEventListener('click', () => gaveta.showModal());
+    raiz.querySelector('[data-fechar-filtros]')?.addEventListener('click', () => gaveta.close());
+    raiz.querySelector('[data-aplicar-gaveta]')?.addEventListener('click', () => enviar(gaveta.querySelector('form')!));
+
+    // Última busca (com filtros, ordem e página): o "Voltar aos resultados" do perfil volta para ela
+    try {
+      sessionStorage.setItem('banket-busca-ultima', window.location.pathname + window.location.search);
+    } catch {
+      /* sem armazenamento: o perfil volta com os critérios principais */
+    }
+  }
+</script>

@@ -1,0 +1,48 @@
+# Banket Busca em produção: contêiner próprio (banket-busca), fora do blue-green do SaaS.
+#
+#   Suba sempre por busca/scripts/deploy.sh (ou `make busca-deploy` em app/): ele passa --env-file ../app/.env,
+#   de onde vêm as variáveis abaixo, guarda a imagem anterior e confere a resposta.
+#
+# - Banco: papel banket_busca (migration 064 do SaaS), pela rede interna do compose do SaaS (banket_default).
+# - Fotos dos perfis: volume de uploads do SaaS, montado somente leitura.
+# - SaaS: http://banket_saas:4321 (alias da cor ativa na mesma rede), só para o pedido de reivindicação.
+# - Porta só em 127.0.0.1; o Nginx do host (busca.banket.com.br) faz o proxy. Modelo em deploy/nginx.conf.
+name: banket-busca
+
+services:
+  busca:
+    build:
+      context: ..
+      dockerfile: busca/Dockerfile
+    image: banket-busca:latest
+    container_name: banket-busca
+    restart: unless-stopped
+    environment:
+      - DATABASE_URL=postgres://banket_busca:${BUSCA_DB_PASSWORD:?defina BUSCA_DB_PASSWORD em app/.env}@postgres:5432/${POSTGRES_DB:-banket_db}
+      - SAAS_URL=http://banket_saas:4321
+      - BUSCA_INTERNO_KEY=${BUSCA_INTERNO_KEY:?defina BUSCA_INTERNO_KEY em app/.env}
+      - APP_URL=${APP_URL:?defina APP_URL em app/.env}
+      - BUSCA_URL=${BUSCA_URL:?defina BUSCA_URL em app/.env}
+      - BUSCA_RANKING_PESOS=${BUSCA_RANKING_PESOS:-}
+      - BUSCA_RANKING_REGRAS=${BUSCA_RANKING_REGRAS:-}
+      - UPLOAD_DIR=/data/uploads
+    volumes:
+      - uploads:/data/uploads:ro
+    ports:
+      - "127.0.0.1:${BUSCA_PORT:-5176}:4321"
+    networks: [banket]
+    # Serviço público: sem escrita em disco, sem privilégios extras
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  uploads:
+    name: banket_uploads_data
+    external: true
+
+networks:
+  banket:
+    name: banket_default
+    external: true

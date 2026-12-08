@@ -3,7 +3,6 @@
 // espaço padrão, nível (gratuito/cliente) sincronizado com o plano, excedentes do plano gratuito e URLs das fotos.
 // O onboarding e a edição chegam na fase 4. Recebe `db` dentro de withTenant (RLS da própria empresa).
 import { systemQuery, type Db } from '../../lib/db';
-import { ARQUIVO_FOTO_PADRAO, FOTO_PADRAO } from '../../lib/busca/url';
 import { randomUUID } from 'node:crypto';
 import { entitlements, limiteEm, nivelEm } from '../../lib/planos/gating';
 
@@ -178,10 +177,5 @@ export async function aplicarExcedentesBusca(db: Db, tenantId: string): Promise<
   }
 }
 
-/** URL pública de uma foto ou logo do perfil: estáticos (seed) começam com "/"; o resto vem do storage. */
-export function urlMidia(tenantId: string, path: string | null | undefined): string | null {
-  if (!path) return null;
-  if (path === ARQUIVO_FOTO_PADRAO) return FOTO_PADRAO;
-  if (path.startsWith('/')) return path;
-  return `/busca-media/${tenantId}/${path}`;
-}
+// urlMidia mora em lib/busca/url (pura): a vitrine pública (../../../busca) a usa sem carregar este módulo
+export { urlMidia } from '../../lib/busca/url';

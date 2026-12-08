@@ -1345,6 +1345,16 @@ transacionais usam `emailLayout` (título, parágrafos, botão, rodapé); os do 
   trocar o plano pelo HCP (`plan_slug`); ver INTEGRACAO_HWESTA.md.
 
 ### Banket Busca: vitrine pública — `/vitrine/*` (em produção, `busca.banket.com.br/*`)
+- **Separação em andamento (12/2026)**: a vitrine pública ganhou app próprio em `../busca` (contêiner `banket-busca`,
+  ver `busca/README.md`), que é quem responde em `busca.banket.com.br` depois da virada do Nginx. Ele importa de
+  `app/src` o código comum (`lib/busca/*`, `BuffetCard`, `CampoCidade`, `Icon`, `GoogleTagManager`, `styles/global.css`
+  e `busca.css`, `lib/icones`, `lib/rateLimit`, `lib/mail`): mudar esses arquivos muda os dois apps, e o Busca precisa de
+  `make busca-deploy` para refletir. Conecta ao banco pelo papel `banket_busca` (migration 064: sem superusuário, só as
+  tabelas e colunas da vitrine, escrita só em `busca_metricas_dia`); **tabela ou coluna nova lida pela vitrine pede GRANT
+  em migration**. O pedido de reivindicação chega ao SaaS por `POST /api/interno/busca/reivindicacoes` (`lib/interno.ts`:
+  chave `BUSCA_INTERNO_KEY` e recusa do que vier pelo Nginx). A prévia do perfil usa link assinado
+  (`lib/busca/previa.ts`). Até a limpeza (fase 2b) as cópias em `pages/vitrine`, `pages/api/vitrine`, `server/busca/
+  {publico,locais,vitrine,sitemap}.ts` e o roteamento por host continuam aqui: **correção na vitrine vai nos dois lugares**.
 - **Rotas**: `/` (buscador, tipos com contagem, serviços, "Cidades mais buscadas", como funciona, destaques, depoimentos,
   chamada para buffets), `/buscar` (filtros na URL, `noindex` com canonical para a página-base; sem filtro nem ordenação
   por preço), `/buffet/[slug]` (perfil), as **páginas de categoria e local** (abaixo), `/sitemap.xml` (índice de páginas gerais, categorias, locais e perfis),

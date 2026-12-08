@@ -21,6 +21,10 @@ x-webapp: &webapp
     # Equipe Banket: e-mails (separados por vírgula) que veem /equipe/reivindicacoes e recebem os pedidos do Busca
     - BANKET_EQUIPE_EMAILS=${BANKET_EQUIPE_EMAILS:-}
     - DB_POOL_VITRINE=${DB_POOL_VITRINE:-}
+    # Vitrine separada (../busca): senha do papel banket_busca (migrate.mjs liga o login) e chave das chamadas
+    # internas busca -> SaaS (/api/interno/*). As duas também são lidas por busca/docker-compose.yml
+    - BUSCA_DB_PASSWORD=${BUSCA_DB_PASSWORD:-}
+    - BUSCA_INTERNO_KEY=${BUSCA_INTERNO_KEY:-}
     - BANKET_SEM_AGENDADOR=${BANKET_SEM_AGENDADOR:-}
     - RESEND_API_KEY=${RESEND_API_KEY:-}
     - MAIL_FROM=${MAIL_FROM:-Banket <nao-responda@banket.com.br>}
@@ -59,10 +63,12 @@ x-webapp: &webapp
     - HWESTA_MANAGER_KEY=${HWESTA_MANAGER_KEY:-}
   volumes:
     - uploads_data:/data/uploads
-  # default: Postgres do próprio compose; hwesta_net: rede compartilhada onde o Manager alcança http://banket:4321
+  # default: Postgres do próprio compose e o contêiner banket-busca; hwesta_net: rede compartilhada onde o Manager alcança http://banket:4321
   # (blue e green usam o mesmo alias; o Postgres fica só na rede default)
   networks:
+    # banket_saas: nome pelo qual o contêiner da vitrine (busca/docker-compose.yml) chama a cor ativa
     default:
+      aliases: [banket_saas]
     hwesta_net:
       aliases: [banket]
   depends_on:

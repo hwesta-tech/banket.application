@@ -1,0 +1,25 @@
+---
+// Erro inesperado: página simples, sem consultar o banco (o layout da vitrine consulta, e o erro pode ser dele).
+Astro.response.headers.set('Cache-Control', 'no-store');
+---
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Algo deu errado · Banket Busca</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 0; min-height: 100vh; display: grid; place-items: center; color: #1f2430; background: #fff; }
+      main { max-width: 32rem; padding: 2rem; text-align: center; }
+      a { color: inherit; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Algo deu errado</h1>
+      <p>Não conseguimos carregar esta página agora. Tente de novo em alguns instantes.</p>
+      <p><a href="/">Voltar ao início</a></p>
+    </main>
+  </body>
+</html>

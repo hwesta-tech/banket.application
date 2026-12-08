@@ -1,0 +1,14 @@
+# Contexto = raiz do repositório. Entra só o que o build usa; segredos (app/.env), dados de coleta e o resto ficam fora.
+*
+!app/src
+!app/public
+!busca
+busca/node_modules
+busca/dist
+busca/.astro
+busca/public
+busca/dados
+busca/imagens
+busca/deploy
+busca/*.md
+**/*.test.ts

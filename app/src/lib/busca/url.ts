@@ -56,3 +56,11 @@ export const ARQUIVO_FOTO_PADRAO = '/thumb-buffet.webp';
  * trocada, para o navegador e o Cloudflare (cache de 4 h) buscarem a nova: use os 8 primeiros caracteres do md5sum.
  */
 export const FOTO_PADRAO = `${ARQUIVO_FOTO_PADRAO}?v=c376cf5c`;
+
+/** URL pública de uma foto ou logo do perfil: estáticos (seed) começam com "/"; o resto vem do storage. */
+export function urlMidia(tenantId: string, path: string | null | undefined): string | null {
+  if (!path) return null;
+  if (path === ARQUIVO_FOTO_PADRAO) return FOTO_PADRAO;
+  if (path.startsWith('/')) return path;
+  return `/busca-media/${tenantId}/${path}`;
+}

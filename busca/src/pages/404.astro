@@ -1,0 +1,16 @@
+---
+// Página não encontrada da vitrine (antes de 12/2026 aparecia a do sistema, com botão para o painel).
+import VitrineLayout from '@/layouts/VitrineLayout.astro';
+import Icon from '@app/components/ui/Icon.astro';
+import { caminhoVitrine } from '@app/lib/busca/url';
+
+Astro.response.status = 404;
+Astro.response.headers.set('Cache-Control', 'no-store');
+---
+<VitrineLayout title="Página não encontrada" description="Não encontramos esta página no Banket Busca." noindex>
+  <section class="vitrine-secao" style="max-width:720px;text-align:center;padding-block:64px">
+    <h1>Página não encontrada</h1>
+    <p style="margin-top:12px">O endereço pode ter mudado ou o buffet pode ter saído do Banket Busca.</p>
+    <p style="margin-top:28px"><a class="btn btn-primary" href={caminhoVitrine('/buscar')}><Icon name="search" /> Buscar buffets</a></p>
+  </section>
+</VitrineLayout>
