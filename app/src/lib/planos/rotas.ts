@@ -18,6 +18,7 @@ export const REGRAS: ReadonlyArray<readonly [string | RegExp, Modulo | null]> = 
   ['/api/eventos', 'propostas'],
   ['/api/orcamentos', 'propostas'],
   ['/inbox', 'inbox'],
+  ['/api/inbox', 'inbox'],
   ['/cardapio', 'cardapios'],
   ['/api/cardapio', 'cardapios'],
   ['/clientes', 'clientes'],

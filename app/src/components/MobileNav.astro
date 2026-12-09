@@ -38,7 +38,7 @@ const badgePainel = noPainel.reduce((n, i) => n + (badges[i.href] ?? 0), 0);
   <button type="button" class:list={['mnav-item', { active: painelAtivo }]} data-mnav-mais aria-expanded="false" aria-controls="mnav-painel">
     <Icon name="layout-grid" size={22} />
     <span>Mais</span>
-    {badgePainel > 0 && <span class="mnav-badge tabular" aria-label={`${badgePainel} não lidas`}>{badgePainel > 99 ? '99+' : badgePainel}</span>}
+    <span class="ao-vivo" data-ao-vivo="mnav-badge-mais">{badgePainel > 0 && <span class="mnav-badge tabular" aria-label={`${badgePainel} não lidas`}>{badgePainel > 99 ? '99+' : badgePainel}</span>}</span>
   </button>
 </nav>
 
@@ -49,7 +49,7 @@ const badgePainel = noPainel.reduce((n, i) => n + (badges[i.href] ?? 0), 0);
     <a href={href(item)} class:list={['mnav-painel-item', { active: navAtiva(pathname, item.match) && !item.bloqueado, 'mnav-painel-item--bloqueado': item.bloqueado }]} data-bloqueado={item.bloqueado || undefined}>
       <Icon name={item.icon} size={22} />
       <span>{item.label}</span>
-      {badges[item.href] ? <span class="mnav-badge mnav-badge-item tabular">{badges[item.href] > 99 ? '99+' : badges[item.href]}</span> : null}
+      <span class="ao-vivo" data-ao-vivo={`mnav-badge-${item.href}`}>{badges[item.href] ? <span class="mnav-badge mnav-badge-item tabular">{badges[item.href] > 99 ? '99+' : badges[item.href]}</span> : null}</span>
       {item.bloqueado && <span class="sr-only">(não incluído no seu plano)</span>}
       <Icon name={item.bloqueado ? 'lock' : 'chevron-right'} size={item.bloqueado ? 16 : 20} class="mnav-seta" />
     </a>

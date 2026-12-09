@@ -4,6 +4,7 @@ import Table from '../../components/ui/Table.astro';
 import Pagination from '../../components/ui/Pagination.astro';
 import PageToolbar from '../../components/ui/PageToolbar.astro';
 import EstadoVazio from '../../components/ui/EstadoVazio.astro';
+import AoVivo from '../../components/inbox/AoVivo.astro';
 import { withTenant } from '../../lib/db';
 import { isAdmin } from '../../lib/auth';
 import { dataHora } from '../../lib/datas';
@@ -82,6 +83,7 @@ const semDominio = !dominioRespostas();
     {semDominio && <span class="field-hint">Recebimento de respostas não configurado (RESEND_INBOUND_DOMAIN): por enquanto só as mensagens enviadas aparecem aqui.</span>}
   </div>
 
+  <div data-ao-vivo="inbox-lista">
   <Table
     columns={[
       { key: 'assunto', label: 'Conversa' },
@@ -103,6 +105,8 @@ const semDominio = !dominioRespostas();
     </EstadoVazio>
     <Pagination slot="footer" info={pageInfo(page, total)} />
   </Table>
+  </div>
+  <AoVivo />
 </AppLayout>
 
 <style>

@@ -1,0 +1,78 @@
+---
+// Atualização automática do Inbox (lista, conversa aberta e contador do menu), sem recarregar a página.
+// Com a aba visível, consulta GET /api/inbox/carimbo a cada INTERVALO; quando o carimbo muda, busca de novo o HTML da
+// própria página e troca só as regiões marcadas com data-ao-vivo="<chave>" (a mesma chave na página nova). O que não
+// é marcado — o texto da resposta, filtros, drawers — fica como está. Regiões iguais não são tocadas.
+// Conversas abertas na tela: elementos com data-conversa="<id>" (status das mensagens e fluxo de proposta).
+---
+
+<script>
+  const INTERVALO = 4000;
+  const regioes = () => document.querySelectorAll<HTMLElement>('[data-ao-vivo]');
+
+  if (regioes().length) {
+    let carimbo: string | null = null;
+    let ocupado = false;
+    let timer: number | undefined;
+
+    const conversas = () =>
+      [...new Set([...document.querySelectorAll<HTMLElement>('[data-conversa]')].map((el) => el.dataset.conversa!))].join(',');
+
+    async function lerCarimbo(): Promise<string | null> {
+      const r = await fetch(`/api/inbox/carimbo?conversas=${conversas()}`, { cache: 'no-store', headers: { Accept: 'application/json' } });
+      if (!r.ok) return null;
+      return ((await r.json()) as { carimbo?: string }).carimbo ?? null;
+    }
+
+    async function atualizarRegioes(): Promise<void> {
+      const r = await fetch(location.href, { cache: 'no-store', headers: { Accept: 'text/html' } });
+      // Sessão caiu ou a conversa saiu do alcance (redirect): deixa como está; o próximo F5 resolve
+      if (!r.ok || r.redirected) return;
+      const nova = new DOMParser().parseFromString(await r.text(), 'text/html');
+      // Rolagem: quem estava no fim da conversa continua vendo a última mensagem
+      const noFim = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 120;
+      regioes().forEach((atual) => {
+        const chave = atual.dataset.aoVivo!;
+        const substituta = nova.querySelector<HTMLElement>(`[data-ao-vivo="${CSS.escape(chave)}"]`);
+        if (!substituta || substituta.innerHTML === atual.innerHTML) return;
+        if (atual.contains(document.activeElement) && document.activeElement !== document.body) return;
+        atual.replaceWith(document.importNode(substituta, true));
+      });
+      if (noFim && document.querySelector('[data-ao-vivo$="-mensagens"]')) window.scrollTo({ top: document.documentElement.scrollHeight });
+    }
+
+    async function verificar(): Promise<void> {
+      if (ocupado || document.visibilityState !== 'visible') return;
+      ocupado = true;
+      try {
+        const novo = await lerCarimbo();
+        if (novo !== null && carimbo !== null && novo !== carimbo) {
+          await atualizarRegioes();
+          // Abrir a conversa zera as não lidas e muda o carimbo: relê para não atualizar à toa de novo
+          carimbo = await lerCarimbo();
+        } else if (novo !== null) {
+          carimbo = novo;
+        }
+      } catch {
+        // rede instável: tenta na próxima volta
+      } finally {
+        ocupado = false;
+      }
+    }
+
+    const agendar = () => {
+      window.clearInterval(timer);
+      timer = window.setInterval(verificar, INTERVALO);
+    };
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        verificar();
+        agendar();
+      } else {
+        window.clearInterval(timer);
+      }
+    });
+    verificar();
+    agendar();
+  }
+</script>

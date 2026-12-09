@@ -258,6 +258,24 @@ export async function carregarConversa(db: Db, user: SessionUser, id: string): P
   };
 }
 
+/**
+ * Carimbo do que o usuário vê no Inbox, para a tela se atualizar sozinha (`components/inbox/AoVivo.astro`): muda
+ * quando chega ou sai mensagem, quando uma conversa nova aparece, muda de não lidas, é arquivada ou vinculada, e — nas
+ * conversas abertas na tela (`conversas`) — quando o status de uma mensagem ou o fluxo de proposta muda.
+ */
+export async function carimboInbox(db: Db, user: SessionUser, conversas: string[]): Promise<string> {
+  const ids = conversas.filter((id) => /^[0-9a-f-]{36}$/i.test(id)).slice(0, 20);
+  const { rows } = await db.query<{ carimbo: string }>(
+    `SELECT concat_ws('|', count(*), sum(c.nao_lidas), max(c.updated_at), max(c.ultima_mensagem_em),
+              (SELECT concat_ws(':', count(*), max(COALESCE(m.status_em, m.created_at)))
+                 FROM mensagens m WHERE m.conversa_id = ANY($3::uuid[])),
+              (SELECT max(f.updated_at) FROM instagram_fluxos f WHERE f.conversa_id = ANY($3::uuid[]))) AS carimbo
+       FROM conversas c WHERE ${VISIVEL}`,
+    [...escopo(user), ids]
+  );
+  return rows[0]?.carimbo ?? '';
+}
+
 export async function marcarComoLida(db: Db, id: string): Promise<void> {
   await db.query(`UPDATE mensagens SET lida_em = now() WHERE conversa_id = $1 AND direcao = 'entrada' AND lida_em IS NULL`, [id]);
   await db.query('UPDATE conversas SET nao_lidas = 0, updated_at = now() WHERE id = $1 AND nao_lidas > 0', [id]);

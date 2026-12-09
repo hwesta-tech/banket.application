@@ -4,6 +4,7 @@
 // Usada em /inbox/:id e na aba Mensagens do evento. Os forms postam em /inbox/:id e voltam para `voltar`.
 import Icon from '../ui/Icon.astro';
 import Button from '../ui/Button.astro';
+import AoVivo from './AoVivo.astro';
 import { dataHora } from '../../lib/datas';
 import { fileUrl } from '../../lib/storage';
 import { ROTULOS_STATUS, type ConversaDetalhe } from '../../server/conversas';
@@ -85,7 +86,7 @@ const seloAutomatica = (m: { automacao: string | null; automacao_detalhe: string
 ---
 
 <section class="inbox-conversa" data-conversa={c.id}>
-  <header class="conv-cabecalho">
+  <header class="conv-cabecalho" data-ao-vivo={`conv-${c.id}-cabecalho`}>
     <div class:list={{ 'conv-contato': instagram }}>
       {instagram && (c.ig_foto_url
         ? <img class="conv-foto" src={c.ig_foto_url} alt="" width="40" height="40" referrerpolicy="no-referrer" loading="lazy" />
@@ -125,6 +126,7 @@ const seloAutomatica = (m: { automacao: string | null; automacao_detalhe: string
     </form> : <span class="badge">Somente leitura</span>}
   </header>
 
+  <div class="ao-vivo" data-ao-vivo={`conv-${c.id}-vinculo`}>
   {instagram && !compacto && gerencia && (
     c.evento_id ? (
       <div class="conv-vinculo">
@@ -154,7 +156,9 @@ const seloAutomatica = (m: { automacao: string | null; automacao_detalhe: string
       </div>
     )
   )}
+  </div>
 
+  <div class="ao-vivo" data-ao-vivo={`conv-${c.id}-fluxo`}>
   {instagram && !compacto && (fluxo?.status === 'em_andamento' || iniciarFluxo || (fluxo && !c.evento_id)) && (
     <div class="conv-fluxo" data-fluxo-estado={fluxo?.status ?? 'nenhum'}>
       <div class="conv-fluxo-topo">
@@ -202,6 +206,7 @@ const seloAutomatica = (m: { automacao: string | null; automacao_detalhe: string
       )}
     </div>
   )}
+  </div>
 
   {!instagram && !c.endereco_resposta && (
     <p class="conv-aviso">
@@ -210,6 +215,7 @@ const seloAutomatica = (m: { automacao: string | null; automacao_detalhe: string
     </p>
   )}
 
+  <div class="ao-vivo" data-ao-vivo={`conv-${c.id}-mensagens`}>
   {c.mensagens.length === 0 ? (
     <p class="sem-mensagens">Nenhuma mensagem ainda.</p>
   ) : (
@@ -266,12 +272,13 @@ const seloAutomatica = (m: { automacao: string | null; automacao_detalhe: string
       })}
     </ol>
   )}
+  </div>
 
   {gerencia ? (
   <form method="post" action={`/inbox/${c.id}`} class="resposta-form" data-resposta-form>
     <input type="hidden" name="_action" value="responder" />
     <input type="hidden" name="_voltar" value={voltar} />
-    {instagram && <p class:list={['janela-instagram', { fechada: janela === 'fechada' }]}>{avisoJanela}</p>}
+    {instagram && <p class:list={['janela-instagram', { fechada: janela === 'fechada' }]} data-ao-vivo={`conv-${c.id}-janela`}>{avisoJanela}</p>}
     <div class="resposta-linha">
       <div class="field">
         <label for={`rs-texto-${c.id}`}>{instagram ? 'Responder no Direct' : 'Responder'}<span class="obrigatorio">*</span></label>
@@ -310,6 +317,8 @@ const seloAutomatica = (m: { automacao: string | null; automacao_detalhe: string
     <p class="janela-instagram">Você tem acesso só para ver as conversas desta conta do Instagram. Para responder, peça o nível Gerenciar a um administrador (Configurações › Integrações).</p>
   )}
 </section>
+
+<AoVivo />
 
 <script>
   // "Inserir modelo" (e-mail) e "Inserir mensagem pronta" (Instagram) colocam o texto, com as variáveis já aplicadas,

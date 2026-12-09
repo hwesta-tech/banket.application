@@ -662,6 +662,11 @@ td .verba {
   color: var(--text-muted);
 }
 
+/* Região trocada pela atualização automática (components/inbox/AoVivo.astro): não cria caixa no layout */
+.ao-vivo {
+  display: contents;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;
