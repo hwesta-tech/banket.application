@@ -140,7 +140,8 @@
   margin: 0 0 14px;
 }
 
-.legal-texto ul {
+.legal-texto ul,
+.legal-texto ol {
   margin: 0 0 14px;
   padding-left: 22px;
 }
