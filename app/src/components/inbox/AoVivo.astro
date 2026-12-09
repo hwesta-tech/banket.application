@@ -7,7 +7,8 @@
 ---
 
 <script>
-  const INTERVALO = 4000;
+  // TEMPORÁRIO (09/12/2026): 500 ms durante a gravação dos vídeos da revisão da Meta. Depois, voltar para 4000.
+  const INTERVALO = 500;
   const regioes = () => document.querySelectorAll<HTMLElement>('[data-ao-vivo]');
 
   if (regioes().length) {

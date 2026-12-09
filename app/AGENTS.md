@@ -882,7 +882,7 @@ sai pelo `MAIL_FROM` com Reply-To no e-mail do usuário); `In-Reply-To`/`Referen
 - Contador de não lidas no menu (`contarNaoLidas`, uma consulta por página no `AppLayout`); abrir a conversa zera.
 - **Atualização automática** (`components/inbox/AoVivo.astro`, na lista e em `Conversa.astro`): com a aba visível, a
   tela consulta `GET /api/inbox/carimbo?conversas=<ids>` (`carimboInbox`: contagem, não lidas e datas das conversas
-  visíveis + mensagens e fluxo das conversas abertas) a cada 4 s; quando muda, busca de novo o HTML da própria página e
+  visíveis + mensagens e fluxo das conversas abertas) a cada 4 s (temporariamente 500 ms, para a gravação dos vídeos da Meta); quando muda, busca de novo o HTML da própria página e
   troca só as regiões `data-ao-vivo="<chave>"` (lista, cabeçalho, vínculo, fluxo, mensagens, aviso da janela e os
   contadores do menu; `.ao-vivo` = `display: contents`). O texto da resposta e os filtros não são tocados.
   Sem `RESEND_INBOUND_DOMAIN`, as telas avisam que as respostas vão para o e-mail do usuário.
