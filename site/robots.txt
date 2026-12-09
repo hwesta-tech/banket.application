@@ -1,0 +1,6 @@
+# Buscadores e robôs de IA: liberados. Só ficam de fora as pastas que não devem ser indexadas.
+
+User-agent: *
+Content-Signal: search=yes, ai-input=yes, ai-train=yes
+Disallow: /api/
+Allow: /
