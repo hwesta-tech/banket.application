@@ -115,7 +115,7 @@ src/
     tempoResposta.ts   opções do tempo de resposta (2–72 h), texto do perfil e momento do aviso de prazo (puro)
     cripto.ts          AES-256-GCM com chave derivada do JWT_SECRET (tokens OAuth do Google guardados cifrados)
     google.ts          OAuth do Google (state assinado + nonce), perfil, renovação de token e Calendar API (evento + Meet)
-    storage.ts         arquivos em disco particionados por tenant
+    storage.ts         arquivos particionados por tenant: disco + Cloudflare R2 (STORAGE_DRIVER=r2; o disco vira cache)
     mail.ts            envio via Resend / log em dev; appUrl(); remetente com nome de exibição, Reply-To e cabeçalhos
     resendReceiving.ts leitura de e-mails recebidos (Receiving API do Resend: corpo, cabeçalhos, anexos); injetável
     resendWebhook.ts   verificação da assinatura Svix dos webhooks do Resend (node:crypto)
@@ -1204,7 +1204,15 @@ situação. Salvar copia nome, documento, e-mail, telefone, logo e o texto do te
 Disco em `{UPLOAD_DIR}/{tenantId}/{pasta}/{uuid}.{ext}` (volume Docker `/data/uploads`). Imagens PNG/JPEG/WebP/SVG até
 5 MB por padrão. `resolveKey` impede sair da pasta do tenant. Servidos em `/uploads/{tenantId}/…` apenas para a sessão
 do mesmo tenant (`Cache-Control: private`). Anexos de e-mails recebidos (`mensagens/…`) saem com
-`Content-Disposition: attachment`. Interface pensada para trocar por S3.
+`Content-Disposition: attachment`.
+
+**Cloudflare R2** (14/12/2026): com `STORAGE_DRIVER=r2` e as variáveis `R2_*` (bucket `banket-prod`, token só dele),
+`saveFile` grava no disco **e** no bucket; `readFile` lê do disco e, se o arquivo não está lá, busca no bucket e o
+guarda de volta no disco (cache); `removeFile`/`removeDir` apagam nos dois. A chave no bucket é o caminho dentro de
+`UPLOAD_DIR` (`{tenantId}/{pasta}/{arquivo}`): nada muda no banco. Falha no bucket ao gravar só gera aviso no log
+(`r2_put_falhou`); `make r2-sync` (`scripts/r2-sync.mjs`, no host) manda ao bucket o que faltar e foi o que migrou os
+arquivos antigos. O Banket Busca lê `{tenant}/busca/` direto do volume (montado só leitura): o disco continua recebendo
+tudo, e uma futura limpeza do cache nunca pode tirar essa pasta. Arquivo novo: sempre pelas funções de `storage.ts`.
 
 ### Upload de arquivos (`components/ui/FileUpload.astro`)
 Todo campo de arquivo usa o `FileUpload`: área "arraste e solte ou procure" e, com arquivo, cartão com miniatura, nome

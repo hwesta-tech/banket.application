@@ -43,7 +43,7 @@ make psql
 Makefile da VPS (se precisar recriar; as linhas de comando começam com TAB):
 
 ```make
-.PHONY: deploy rollback status logs psql help-deploy help-rollback help-logs busca-deploy busca-rollback busca-logs
+.PHONY: deploy rollback status logs psql help-deploy help-rollback help-logs busca-deploy busca-rollback busca-logs r2-sync r2-sync-dry
 
 DC = docker compose -f docker-compose.prod.yml
 
@@ -85,6 +85,14 @@ busca-rollback:
 
 busca-logs:
 	docker logs -f --tail 100 banket-busca
+
+# Cloudflare R2 (14/12/2026): manda ao bucket os arquivos do volume de uploads que ainda não estão lá
+# (migração dos antigos e envio que falhou). Idempotente, nunca apaga. Ver scripts/r2-sync.mjs.
+r2-sync:
+	@node scripts/r2-sync.mjs
+
+r2-sync-dry:
+	@node scripts/r2-sync.mjs --dry-run
 ```
 
 ## ⚠ Migrations precisam ser compatíveis com a versão anterior
