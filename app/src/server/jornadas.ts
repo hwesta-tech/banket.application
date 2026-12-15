@@ -71,3 +71,58 @@ export async function avisarContaAtivada(tenantId: string, dono: { id: string; n
     console.error('[jornadas] account.activated:', (err as Error).message);
   }
 }
+
+// Janela da varredura do marco de valor: maior que o intervalo do agendador (10 min) para tolerar uma cor parada.
+// Empresas que chegaram ao marco antes disso não são avisadas (o evento não existia).
+const JANELA_PRIMEIRO_VALOR = '2 hours';
+
+/**
+ * onboarding.first_value: a primeira proposta da empresa enviada a um cliente (orcamento_versoes.enviado_em). Roda no
+ * agendador; id estável primeiro_valor:<empresa>, então um só por empresa mesmo com as duas cores do blue-green.
+ * Contato = o proprietário mais antigo (o mesmo da conta ativada). Devolve quantas empresas foram avisadas.
+ */
+export async function varrerPrimeiroValor(): Promise<number> {
+  const empresas = await withSystem(async (db) => {
+    const { rows } = await db.query<{ tenant_id: string; nome_conta: string; dono_id: string; dono_nome: string; dono_email: string }>(
+      `WITH primeira AS (
+         SELECT o.tenant_id, min(v.enviado_em) AS em
+           FROM orcamento_versoes v JOIN orcamentos o ON o.id = v.orcamento_id
+          WHERE v.enviado_em IS NOT NULL
+            AND o.tenant_id IN (SELECT o2.tenant_id FROM orcamento_versoes v2 JOIN orcamentos o2 ON o2.id = v2.orcamento_id
+                                 WHERE v2.enviado_em > now() - $1::interval)
+          GROUP BY o.tenant_id
+       )
+       SELECT p.tenant_id, t.nome AS nome_conta, u.id AS dono_id, u.nome AS dono_nome, u.email AS dono_email
+         FROM primeira p
+         JOIN tenants t ON t.id = p.tenant_id
+         JOIN LATERAL (SELECT u.id, u.nome, u.email FROM tenant_usuarios tu JOIN usuarios u ON u.id = tu.usuario_id
+                        WHERE tu.tenant_id = p.tenant_id AND tu.ativo AND tu.role = 'owner'
+                        ORDER BY tu.created_at LIMIT 1) u ON true
+        WHERE p.em > now() - $1::interval`,
+      [JANELA_PRIMEIRO_VALOR]
+    );
+    return rows;
+  });
+  let n = 0;
+  for (const e of empresas) {
+    const contato = contatoJornada({ id: e.dono_id, nome: e.dono_nome, email: e.dono_email });
+    const modo = await avisarJornada(
+      'onboarding.first_value',
+      {
+        account_id: e.tenant_id,
+        contact: contato,
+        recipients: [contato],
+        data: {
+          primeiro_nome: primeiroNome(e.dono_nome),
+          nome_conta: e.nome_conta,
+          marco: 'A primeira proposta foi enviada a um cliente',
+          proximo_passo: 'acompanhar a resposta do cliente no Inbox',
+          link_proximo_passo: appUrl('/inbox'),
+        },
+      },
+      { id: `primeiro_valor:${e.tenant_id}` }
+    );
+    if (modo !== 'off') n++;
+  }
+  return n;
+}

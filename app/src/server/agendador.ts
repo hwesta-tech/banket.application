@@ -11,6 +11,7 @@ import { atualizarRespostasBusca, avisarPrazosVencendo } from './busca/respostas
 import { renovarTokensInstagram } from './instagram';
 import { processarPendentesInstagram } from './inbox/instagram';
 import { iniciarEnvioJornadas } from '../lib/hwesta/jornadas';
+import { varrerPrimeiroValor } from './jornadas';
 
 const INTERVALO_MS = 10 * 60_000;
 const PRIMEIRA_MS = 30_000;
@@ -56,6 +57,13 @@ async function tique(): Promise<void> {
     if (r.processados || r.falhas) console.log(`[agendador] instagram: ${r.processados} evento(s) processado(s), ${r.falhas} falha(s)`);
   } catch (err) {
     console.error('[agendador] eventos do Instagram falharam:', err);
+  }
+  // Marco de valor (primeira proposta enviada) para as Jornadas do Manager
+  try {
+    const n = await varrerPrimeiroValor();
+    if (n) console.log(`[agendador] jornadas: ${n} marco(s) de valor`);
+  } catch (err) {
+    console.error('[agendador] marco de valor falhou:', err);
   }
   try {
     const n = await avisarPrazosVencendo();
