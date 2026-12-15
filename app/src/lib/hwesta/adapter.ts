@@ -7,6 +7,7 @@ import { systemQuery, withSystem } from '../db';
 import { invalidateTenant } from '../membership';
 import { aplicarDoManager } from '../../server/planos';
 import { receberAvisoDaJornada } from '../../server/notificacoes';
+import { avisarStatusDaEmpresa } from '../../server/jornadasCobranca';
 import {
   HwestaError,
   type HwestaAccount, type HwestaAccountStatus, type HwestaAdapter, type HwestaEntitlements, type HwestaEvent, type HwestaPlan, type HwestaUser,
@@ -122,15 +123,21 @@ const adapter: HwestaAdapter = {
 
   async setAccountStatus(id, status, reason) {
     if (!UUID_RE.test(id)) return null;
-    const { rowCount } = await systemQuery(
-      `UPDATE tenants SET status = $2::text,
+    // A situação anterior sai do mesmo UPDATE (linha travada), para o aviso das Jornadas ser só na mudança de fato.
+    const { rows } = await systemQuery<{ antes: string | null }>(
+      `UPDATE tenants t SET status = $2::text,
               suspenso_em = CASE WHEN $2::text = 'active' THEN NULL ELSE now() END,
               suspenso_motivo = CASE WHEN $2::text = 'active' THEN NULL ELSE $3::text END,
               updated_at = CURRENT_TIMESTAMP
-        WHERE id = $1`, [id, status, reason]);
-    if (!rowCount) return null;
+         FROM (SELECT id, status FROM tenants WHERE id = $1 FOR UPDATE) a
+        WHERE t.id = a.id
+        RETURNING a.status AS antes`, [id, status, reason]);
+    if (!rows.length) return null;
     invalidateTenant(id); // o middleware passa a barrar a conta já na próxima requisição deste processo
-    return adapter.getAccount(id);
+    const conta = await adapter.getAccount(id);
+    // Jornadas: cancelada → account.closed; de volta de suspensa/cancelada → account.reactivated. Nunca lança.
+    void avisarStatusDaEmpresa(id, rows[0].antes, status, conta?.plan_name ?? null);
+    return conta;
   },
 
   /**

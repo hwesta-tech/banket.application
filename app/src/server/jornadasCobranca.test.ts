@@ -8,6 +8,7 @@ vi.mock('../lib/mail', () => ({ appUrl: (p: string) => `https://app.banket.com.b
 
 const { avisarCobranca, cartaoVencendo, dataDoRebaixamento, formaPagamentoTexto, montarPessoas, periodicidadeTexto, varrerCobrancaJornadas } =
   await import('./jornadasCobranca');
+const c = await import('./jornadasCobranca');
 
 const pessoa = (id: string, role: string, extra: Partial<{ whatsapp: string | null; nome: string }> = {}) => ({
   id, nome: extra.nome ?? `Pessoa ${id}`, email: `${id}@buffet.com.br`, role, empresa: 'Buffet Alegria', whatsapp: extra.whatsapp ?? null,
@@ -47,6 +48,21 @@ describe('regras puras', () => {
   });
 });
 
+describe('situação da empresa trocada pelo Manager', () => {
+  it('cancelada vira account.closed com o prazo da política; reativada só ao voltar de suspensa ou cancelada', () => {
+    const fechada = c.eventoDoStatus('active', 'canceled', new Date('2026-12-15T15:00:00Z'));
+    expect(fechada).toEqual({ evento: 'account.closed', dados: {
+      data_fim_acesso: '15/12/2026', data_exclusao_dados: '15/03/2027', link_planos: c.LINK_REATIVAR,
+    } });
+    expect(c.eventoDoStatus('suspended', 'canceled')?.evento).toBe('account.closed');
+    expect(c.eventoDoStatus('canceled', 'canceled')).toBeNull();
+    expect(c.eventoDoStatus('canceled', 'active')?.evento).toBe('account.reactivated');
+    expect(c.eventoDoStatus('suspended', 'active')?.evento).toBe('account.reactivated');
+    expect(c.eventoDoStatus('active', 'suspended')).toBeNull();
+    expect(c.eventoDoStatus(null, 'active')).toBeNull();
+  });
+});
+
 describe('avisarCobranca', () => {
   beforeEach(() => {
     systemQuery.mockReset();
@@ -64,7 +80,6 @@ describe('avisarCobranca', () => {
     expect(corpo.account_id).toBe('t1');
     expect(corpo.contact.email).toBe('u1@buffet.com.br');
     expect(corpo.data).toEqual({
-      primeiro_nome: 'Maria',
       nome_conta: 'Buffet Alegria',
       link_faturamento: 'https://app.banket.com.br/configuracoes/financeiro',
       data_fim_trial: '07/01/2027',

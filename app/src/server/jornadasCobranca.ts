@@ -87,7 +87,9 @@ export function montarPessoas(rows: Pessoa[]): { contato: ContatoJornada; recipi
 
 /**
  * Avisa um evento de cobrança da empresa. `id` estável (o Manager e a fila não repetem o mesmo id). Os dados recebem
- * primeiro_nome, nome_conta e link_faturamento por padrão. Devolve o modo do evento ('off' em falha).
+ * nome_conta e link_faturamento por padrão. Sem primeiro_nome: o aviso vai ao proprietário e aos administradores, e o
+ * Manager monta o primeiro nome de cada destinatário (um primeiro_nome aqui valeria para todos, com o nome do dono).
+ * Devolve o modo do evento ('off' em falha).
  */
 export async function avisarCobranca(evento: string, tenantId: string, id: string, dados: DadosJornada = {}): Promise<ModoJornada> {
   try {
@@ -101,7 +103,6 @@ export async function avisarCobranca(evento: string, tenantId: string, id: strin
         contact: pessoas.contato,
         recipients: pessoas.recipients,
         data: {
-          primeiro_nome: pessoas.contato.name.split(/\s+/)[0] ?? '',
           nome_conta: pessoas.empresa,
           link_faturamento: appUrl('/configuracoes/financeiro'),
           ...dados,
@@ -113,6 +114,40 @@ export async function avisarCobranca(evento: string, tenantId: string, id: strin
     console.error('[jornadas] cobrança:', evento, (err as Error).message);
     return 'off';
   }
+}
+
+// ---------------------------------------------------------------------------
+// Situação da empresa trocada pelo Manager (HCP PATCH /status; lib/hwesta/adapter.ts)
+// ---------------------------------------------------------------------------
+
+/** Política de privacidade, item 5: após o encerramento, os dados são excluídos em até 90 dias. */
+export const DIAS_DADOS_APOS_ENCERRAMENTO = 90;
+/** Empresa encerrada não entra no sistema: reativar é falar com a equipe. */
+export const LINK_REATIVAR = 'mailto:contato@banket.com.br?subject=Reativar%20a%20conta';
+
+/** account.closed ao cancelar; account.reactivated ao voltar de suspensa ou cancelada. Só na mudança de fato. */
+export function eventoDoStatus(antes: string | null | undefined, depois: string, agora = new Date()):
+  { evento: string; dados: DadosJornada } | null {
+  if (antes === depois) return null;
+  if (depois === 'canceled') {
+    const hoje = emSaoPaulo(agora).data;
+    return { evento: 'account.closed', dados: {
+      data_fim_acesso: dataBR(hoje), data_exclusao_dados: dataBR(somarDias(hoje, DIAS_DADOS_APOS_ENCERRAMENTO)), link_planos: LINK_REATIVAR,
+    } };
+  }
+  if (depois === 'active' && (antes === 'suspended' || antes === 'canceled')) {
+    return { evento: 'account.reactivated', dados: { link_painel: appUrl('/') } };
+  }
+  return null;
+}
+
+/** Avisa a mudança de situação (um aviso por mudança: o minuto entra no id). Nunca lança. */
+export async function avisarStatusDaEmpresa(tenantId: string, antes: string | null | undefined, depois: string, nomePlano: string | null): Promise<ModoJornada> {
+  const agora = new Date();
+  const e = eventoDoStatus(antes, depois, agora);
+  if (!e) return 'off';
+  const dados = e.evento === 'account.reactivated' ? { ...e.dados, nome_plano: nomePlano ?? '' } : e.dados;
+  return avisarCobranca(e.evento, tenantId, `status:${tenantId}:${depois}:${agora.toISOString().slice(0, 16)}`, dados);
 }
 
 // ---------------------------------------------------------------------------
