@@ -1,0 +1,200 @@
+---
+// Notificações (sino da barra superior): os avisos da pessoa nesta empresa, os mais novos primeiro. Hoje vêm dos passos
+// in-app das Jornadas do Manager Hwesta (server/notificacoes.ts). Livre em todos os planos.
+import AppLayout from '../../layouts/AppLayout.astro';
+import Button from '../../components/ui/Button.astro';
+import EstadoVazio from '../../components/ui/EstadoVazio.astro';
+import Icon from '../../components/ui/Icon.astro';
+import Pagination from '../../components/ui/Pagination.astro';
+import { handleFormPost } from '../../lib/actions';
+import { dataHora } from '../../lib/datas';
+import { withTenant } from '../../lib/db';
+import { pageInfo, pageParams, withQuery } from '../../lib/pagination';
+import { contarNotificacoes, listarNotificacoes, marcarTodasLidas, type TipoNotificacao } from '../../server/notificacoes';
+
+const user = Astro.locals.user;
+
+if (Astro.request.method === 'POST') {
+  return handleFormPost(Astro, async () => {
+    const n = await withTenant(user.tenantId, (db) => marcarTodasLidas(db, user.id));
+    return { message: n ? 'Notificações marcadas como lidas.' : 'Não havia notificações por ler.', redirect: '/notificacoes' };
+  });
+}
+
+const naoLidas = Astro.url.searchParams.get('filtro') === 'nao-lidas';
+const params = pageParams(Astro.url);
+const { itens, contagem } = await withTenant(user.tenantId, async (db) => ({
+  itens: await listarNotificacoes(db, user.id, { limite: params.pageSize, offset: params.offset, naoLidas }),
+  contagem: await contarNotificacoes(db, user.id),
+}));
+const info = pageInfo(params, naoLidas ? contagem.naoLidas : contagem.total);
+
+const ICONE: Record<TipoNotificacao, string> = { conta: 'credit-card', suporte: 'headset', aviso: 'bell' };
+---
+
+<AppLayout title="Notificações" heading="Notificações">
+  <div class="notif-topo">
+    <nav class="notif-filtros" aria-label="Filtrar notificações">
+      <a href={withQuery(Astro.url, { filtro: null, page: null })} class:list={['notif-filtro', { ativo: !naoLidas }]} aria-current={!naoLidas ? 'page' : undefined}>
+        Todas <span class="tabular">{contagem.total}</span>
+      </a>
+      <a href={withQuery(Astro.url, { filtro: 'nao-lidas', page: null })} class:list={['notif-filtro', { ativo: naoLidas }]} aria-current={naoLidas ? 'page' : undefined}>
+        Não lidas <span class="tabular">{contagem.naoLidas}</span>
+      </a>
+    </nav>
+    {contagem.naoLidas > 0 && (
+      <form method="post">
+        <Button type="submit" variant="secondary" icon="check" data-carregando="Marcando…">Marcar todas como lidas</Button>
+      </form>
+    )}
+  </div>
+
+  {itens.length === 0 ? (
+    <EstadoVazio
+      icon="bell"
+      titulo={naoLidas ? 'Nenhuma notificação por ler' : 'Nenhuma notificação por aqui'}
+      texto={naoLidas ? 'Você já leu todos os avisos.' : 'Avisos sobre a sua conta, o plano e novidades do Banket aparecem aqui.'}
+    />
+  ) : (
+    <ul class="notif-lista">
+      {itens.map((n) => (
+        <li>
+          <a href={`/notificacoes/${n.id}`} class:list={['notif-item', { 'nao-lida': !n.lida_em }]}>
+            <span class="notif-icone" aria-hidden="true"><Icon name={ICONE[n.tipo] ?? 'bell'} size={18} /></span>
+            <span class="notif-texto">
+              <span class="notif-titulo">{n.titulo}</span>
+              {n.mensagem && <span class="notif-mensagem">{n.mensagem}</span>}
+              <span class="notif-data tabular">{dataHora(n.created_at)}</span>
+            </span>
+            {!n.lida_em && <span class="notif-ponto" aria-label="Não lida"></span>}
+          </a>
+        </li>
+      ))}
+    </ul>
+  )}
+
+  {info.totalPages > 1 && <Pagination info={info} />}
+</AppLayout>
+
+<style>
+  .notif-topo {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+    margin-bottom: var(--space-4);
+  }
+
+  .notif-filtros {
+    display: flex;
+    gap: var(--space-1);
+  }
+
+  .notif-filtro {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    min-height: 36px;
+    padding: 0 var(--space-3);
+    border-radius: var(--radius-md);
+    color: var(--text-body);
+    text-decoration: none;
+    font-size: var(--fs-14);
+  }
+
+  .notif-filtro span {
+    color: var(--text-muted);
+  }
+
+  .notif-filtro:hover {
+    background-color: var(--bg-app);
+  }
+
+  .notif-filtro.ativo {
+    background-color: var(--terracotta-100);
+    color: var(--terracotta-800);
+    font-weight: var(--fw-medium);
+  }
+
+  .notif-lista {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+  }
+
+  .notif-lista li + li {
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .notif-item {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    color: var(--text-body);
+    text-decoration: none;
+    transition: background-color var(--dur-fast) var(--ease-out);
+  }
+
+  .notif-item:hover {
+    background-color: var(--bg-app);
+  }
+
+  .notif-icone {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 36px;
+    height: 36px;
+    border-radius: var(--radius-md);
+    background-color: var(--bg-app);
+    color: var(--text-muted);
+  }
+
+  .nao-lida .notif-icone {
+    background-color: var(--terracotta-100);
+    color: var(--terracotta-700);
+  }
+
+  .notif-texto {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-0-5);
+    min-width: 0;
+    flex: 1;
+  }
+
+  .notif-titulo {
+    color: var(--text-strong);
+    font-size: var(--fs-14);
+  }
+
+  .nao-lida .notif-titulo {
+    font-weight: var(--fw-medium);
+  }
+
+  .notif-mensagem {
+    color: var(--text-body);
+    font-size: var(--fs-14);
+  }
+
+  .notif-data {
+    color: var(--text-muted);
+    font-size: var(--fs-12);
+  }
+
+  .notif-ponto {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    margin-top: var(--space-2);
+    border-radius: 50%;
+    background-color: var(--terracotta-600);
+  }
+</style>

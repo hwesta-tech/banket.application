@@ -620,6 +620,7 @@ resposta, `ordem`, `nota`, `opcoes TEXT[]`, `texto`.
 | `032_busca` | tabelas do Banket Busca, extensões de geolocalização e texto, `eventos.origem` com `busca` |
 | `033_busca_cidades` | 5.571 municípios com centroide (fonte kelvins/municipios-brasileiros, dados do IBGE) |
 | `034_busca_sem_pacotes` | cadastro do perfil em 6 etapas (sem pacotes nem preço): recalcula `etapa_concluida` (6 = publicado) e `completude` com os pesos novos |
+| `069_notificacoes` | sino de notificações: `notificacoes` (por pessoa e empresa: `tipo` conta/suporte/aviso, `titulo`, `mensagem`, `link` só interno, `chave` única por pessoa, `lida_em`; RLS) |
 | `062_instagram_fluxo_proposta` | fluxo de geração de proposta no Direct: `instagram_fluxo_config` (perguntas, apresentação, abertura, encerramento por conta) e `instagram_fluxos` (estado por conversa, um em andamento; RLS), `mensagens.automatica`/`automacao`, `conversas.ig_apresentou_em`, `eventos.origem` aceita `instagram`, recurso `instagram_automacao_mes` (Profissional 1.000, Prime 5.000, Master/Completo sem limite) |
 | `063_instagram_atendimento_automatico` | atendimento automático no Direct: `instagram_atendimento_situacoes` (liga/desliga e abordagem por conta e situação) e `instagram_atendimento_log` (cada decisão; RLS), `mensagens.automacao_detalhe` |
 | `065_instagram_fluxo_pergunta_aberta` | fluxo de proposta no Direct: liga a pergunta aberta "Dúvidas e observações" (chave `detalhes`) no fim das perguntas das contas que já tinham `instagram_fluxo_config` gravada (idempotente) |
@@ -1506,6 +1507,17 @@ transacionais usam `emailLayout` (título, parágrafos, botão, rodapé); os do 
 
 ### Google Tag Manager — `components/GoogleTagManager.astro`
 Snippet oficial, fonte única dos IDs e só em produção: `app.banket.com.br` = `GTM-MXR2K7FR` (`Layout`, `AuthLayout`, `LegalLayout`), `busca.banket.com.br` = `GTM-MW2LK75W` (`VitrineLayout`, fora de `?previa=1`). **Sem GTM** (a visualização de página manda a URL ao Analytics): qualquer endereço com `?token=` ou `?email=`, `/print/*` e `/p/*` (regra no componente, vale também para 404/500), e `/f/*` (`FormularioLayout` não usa o componente). O site institucional tem container próprio (ver Site institucional).
+
+### Notificações (sino) — `/notificacoes` (`server/notificacoes.ts`, `components/Sino.astro`)
+- Sino na barra superior (todas as telas logadas, todos os planos): contador de não lidas (calculado no `AppLayout`, na
+  transação dos contadores do menu) e painel com as 8 últimas, carregado ao abrir (`GET /api/notificacoes`); "Marcar
+  todas como lidas" (`POST /api/notificacoes/lidas`, `{id}` marca uma). Sem JavaScript o sino é um link para
+  `/notificacoes` (lista paginada, filtro Todas/Não lidas). Abrir um item (`/notificacoes/:id`) marca como lida e segue
+  o link (só caminho interno). Cada pessoa vê só as suas (`usuario_id` em toda consulta, além da RLS).
+- Fonte hoje: os passos in-app das **Jornadas do Manager** (evento HCP `cr.notification` no `onEvent` do
+  `lib/hwesta/adapter.ts` → `receberAvisoDaJornada`), como no Yosp e no Artabri. Tipo pelo evento (plano/cobrança/conta
+  = `conta`, `support.*` = `suporte`, o resto `aviso`); destinatário precisa ser membro ativo da empresa; o mesmo
+  aviso (execução da jornada + título) não repete. Só o sino: o e-mail é passo da jornada e o Banket não tem push.
 
 ### Health check
 `GET /api/health` → `{status:'ok'}` ou 503 se o banco não responde (usado no deploy).

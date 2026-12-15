@@ -1,0 +1,326 @@
+---
+// Sino da barra superior (15/12/2026): contador de não lidas (vem do AppLayout, na transação dos contadores) e painel
+// com as últimas notificações, carregado ao abrir (GET /api/notificacoes). Sem JavaScript, o sino leva a /notificacoes.
+import Icon from './ui/Icon.astro';
+
+interface Props {
+  naoLidas: number;
+}
+
+const { naoLidas } = Astro.props;
+const rotulo = naoLidas > 0 ? `Notificações: ${naoLidas} não ${naoLidas === 1 ? 'lida' : 'lidas'}` : 'Notificações';
+---
+
+<div class="sino-area">
+  <a href="/notificacoes" class="sino-btn" id="sino-btn" aria-label={rotulo} aria-haspopup="dialog" aria-expanded="false" aria-controls="sino-painel">
+    <Icon name="bell" size={20} />
+    <span class="sino-contador" id="sino-contador" hidden={naoLidas === 0}>{naoLidas > 99 ? '99+' : naoLidas}</span>
+  </a>
+
+  <div class="sino-painel" id="sino-painel" role="dialog" aria-label="Notificações">
+    <div class="sino-topo">
+      <span class="sino-titulo">Notificações</span>
+      <button type="button" class="sino-todas" id="sino-todas" hidden={naoLidas === 0}>Marcar todas como lidas</button>
+    </div>
+    <ul class="sino-lista" id="sino-lista" aria-live="polite">
+      <li class="sino-vazio">Carregando…</li>
+    </ul>
+    <a class="sino-ver" href="/notificacoes">Ver todas</a>
+  </div>
+</div>
+
+<script>
+  import { svgIcone } from '../lib/icones';
+  import { dataHora } from '../lib/datas';
+
+  interface Item { id: string; tipo: 'conta' | 'suporte' | 'aviso'; titulo: string; mensagem: string | null; lida_em: string | null; created_at: string }
+  const ICONE: Record<string, string> = { conta: 'credit-card', suporte: 'headset', aviso: 'bell' };
+
+  const btn = document.getElementById('sino-btn');
+  const painel = document.getElementById('sino-painel');
+  const lista = document.getElementById('sino-lista');
+  const contador = document.getElementById('sino-contador');
+  const todas = document.getElementById('sino-todas') as HTMLButtonElement | null;
+
+  const atualizarContador = (n: number) => {
+    if (!contador || !btn) return;
+    contador.textContent = n > 99 ? '99+' : String(n);
+    contador.hidden = n === 0;
+    if (todas) todas.hidden = n === 0;
+    btn.setAttribute('aria-label', n > 0 ? `Notificações: ${n} não ${n === 1 ? 'lida' : 'lidas'}` : 'Notificações');
+  };
+
+  const linha = (texto: string) => {
+    const li = document.createElement('li');
+    li.className = 'sino-vazio';
+    li.textContent = texto;
+    return li;
+  };
+
+  // Texto vindo do servidor entra só como textContent (nunca HTML)
+  const item = (n: Item) => {
+    const li = document.createElement('li');
+    const a = document.createElement('a');
+    a.href = `/notificacoes/${n.id}`;
+    a.className = n.lida_em ? 'sino-item' : 'sino-item nao-lida';
+    const icone = document.createElement('span');
+    icone.className = 'sino-icone';
+    icone.innerHTML = svgIcone(ICONE[n.tipo] ?? 'bell', 16);
+    const texto = document.createElement('span');
+    texto.className = 'sino-texto';
+    const titulo = document.createElement('span');
+    titulo.className = 'sino-item-titulo';
+    titulo.textContent = n.titulo;
+    texto.append(titulo);
+    if (n.mensagem) {
+      const msg = document.createElement('span');
+      msg.className = 'sino-item-mensagem';
+      msg.textContent = n.mensagem;
+      texto.append(msg);
+    }
+    const data = document.createElement('span');
+    data.className = 'sino-item-data';
+    data.textContent = dataHora(n.created_at);
+    texto.append(data);
+    a.append(icone, texto);
+    li.append(a);
+    return li;
+  };
+
+  async function carregar() {
+    if (!lista) return;
+    try {
+      const r = await fetch('/api/notificacoes', { headers: { Accept: 'application/json' } });
+      if (!r.ok) throw new Error(String(r.status));
+      const dados = (await r.json()) as { naoLidas: number; itens: Item[] };
+      lista.replaceChildren(...(dados.itens.length ? dados.itens.map(item) : [linha('Nenhuma notificação por aqui.')]));
+      atualizarContador(dados.naoLidas);
+    } catch {
+      lista.replaceChildren(linha('Não foi possível carregar agora.'));
+    }
+  }
+
+  if (btn && painel) {
+    const aberto = () => painel.classList.contains('active');
+    const alternar = (abrir: boolean) => {
+      painel.classList.toggle('active', abrir);
+      btn.setAttribute('aria-expanded', String(abrir));
+      if (abrir) carregar();
+    };
+    btn.addEventListener('click', (e) => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey) return; // nova aba: segue o link /notificacoes
+      e.preventDefault();
+      e.stopPropagation();
+      alternar(!aberto());
+    });
+    document.addEventListener('click', (e) => {
+      if (aberto() && !painel.contains(e.target as Node) && !btn.contains(e.target as Node)) alternar(false);
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && aberto()) {
+        alternar(false);
+        btn.focus();
+      }
+    });
+    todas?.addEventListener('click', async () => {
+      todas.disabled = true;
+      try {
+        const r = await fetch('/api/notificacoes/lidas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        if (r.ok) await carregar();
+      } finally {
+        todas.disabled = false;
+      }
+    });
+  }
+</script>
+
+<style>
+  .sino-area {
+    position: relative;
+  }
+
+  .sino-btn {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border-radius: var(--radius-md);
+    color: var(--text-muted);
+    transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+  }
+
+  .sino-btn:hover,
+  .sino-btn[aria-expanded='true'] {
+    background-color: var(--bg-app);
+    color: var(--text-strong);
+  }
+
+  .sino-contador {
+    position: absolute;
+    top: 4px;
+    right: 2px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 9px;
+    background-color: var(--terracotta-600);
+    color: var(--bg-surface);
+    font-size: var(--fs-11);
+    font-weight: var(--fw-medium);
+    line-height: 18px;
+    text-align: center;
+  }
+
+  .sino-contador[hidden] {
+    display: none;
+  }
+
+  .sino-painel {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    width: 360px;
+    max-width: calc(100vw - 24px);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg);
+    z-index: 100;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-4px) scale(0.98);
+    transform-origin: top right;
+    transition: opacity var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out), visibility var(--dur-base);
+  }
+
+  .sino-painel.active {
+    opacity: 1;
+    visibility: visible;
+    transform: none;
+  }
+
+  .sino-topo {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-4) var(--space-2);
+  }
+
+  .sino-titulo {
+    font-weight: var(--fw-medium);
+    color: var(--text-strong);
+    font-size: var(--fs-14);
+  }
+
+  .sino-todas {
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    font-size: var(--fs-12);
+    color: var(--terracotta-700);
+    cursor: pointer;
+  }
+
+  .sino-todas:hover {
+    text-decoration: underline;
+  }
+
+  .sino-todas[hidden] {
+    display: none;
+  }
+
+  .sino-lista {
+    list-style: none;
+    margin: 0;
+    padding: 0 var(--space-1-5);
+    max-height: 380px;
+    overflow-y: auto;
+  }
+
+  .sino-lista :global(.sino-vazio) {
+    padding: var(--space-4) var(--space-2-5);
+    color: var(--text-muted);
+    font-size: var(--fs-14);
+    text-align: center;
+  }
+
+  .sino-lista :global(.sino-item) {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-2-5);
+    padding: var(--space-2-5);
+    border-radius: var(--radius-md);
+    color: var(--text-body);
+    text-decoration: none;
+  }
+
+  .sino-lista :global(.sino-item:hover) {
+    background-color: var(--bg-app);
+  }
+
+  .sino-lista :global(.sino-icone) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 30px;
+    height: 30px;
+    border-radius: var(--radius-md);
+    background-color: var(--bg-app);
+    color: var(--text-muted);
+  }
+
+  .sino-lista :global(.nao-lida .sino-icone) {
+    background-color: var(--terracotta-100);
+    color: var(--terracotta-700);
+  }
+
+  .sino-lista :global(.sino-texto) {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-0-5);
+    min-width: 0;
+  }
+
+  .sino-lista :global(.sino-item-titulo) {
+    color: var(--text-strong);
+    font-size: var(--fs-14);
+  }
+
+  .sino-lista :global(.nao-lida .sino-item-titulo) {
+    font-weight: var(--fw-medium);
+  }
+
+  .sino-lista :global(.sino-item-mensagem) {
+    font-size: var(--fs-12);
+    color: var(--text-body);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .sino-lista :global(.sino-item-data) {
+    font-size: var(--fs-11);
+    color: var(--text-muted);
+  }
+
+  .sino-ver {
+    display: block;
+    margin-top: var(--space-1);
+    padding: var(--space-2-5) var(--space-4);
+    border-top: 1px solid var(--border-subtle);
+    color: var(--terracotta-700);
+    font-size: var(--fs-14);
+    text-align: center;
+    text-decoration: none;
+  }
+
+  .sino-ver:hover {
+    background-color: var(--bg-app);
+  }
+</style>

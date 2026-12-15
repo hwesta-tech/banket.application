@@ -1,5 +1,6 @@
 ---
 import Icon from './ui/Icon.astro';
+import Sino from './Sino.astro';
 import { ROLE_LABELS } from '../lib/auth';
 import { empresasDoUsuario } from '../server/autoatendimento';
 
@@ -7,9 +8,11 @@ interface Props {
   title: string;
   /** Link de volta antes do título (ex.: Propostas / Casamento Ana) */
   voltar?: { href: string; label: string };
+  /** Notificações não lidas (sino); calculado no AppLayout */
+  notificacoes?: number;
 }
 
-const { title, voltar } = Astro.props;
+const { title, voltar, notificacoes = 0 } = Astro.props;
 
 const user = Astro.locals.user;
 const userName = user?.nome || 'Usuário';
@@ -43,6 +46,7 @@ const initials = (names.length > 1 ? names[0][0] + names[names.length - 1][0] : 
   </div>
   
   <div class="topbar-right">
+    <Sino naoLidas={notificacoes} />
     <div class="user-profile-area">
       <button type="button" class="user-profile" id="user-profile-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="user-dropdown">
         <div class="avatar">{initials}</div>

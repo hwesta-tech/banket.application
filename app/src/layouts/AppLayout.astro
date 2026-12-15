@@ -14,6 +14,7 @@ import Upsell from '../components/planos/Upsell.astro';
 import { withTenant } from '../lib/db';
 import { contarNaoLidas } from '../server/conversas';
 import { contarPedidosNovos } from '../server/eventos';
+import { contarNaoLidasDoSino } from '../server/notificacoes';
 import { podeUsarEm } from '../lib/planos/gating';
 import type { BadgesNavegacao } from '../lib/nav';
 
@@ -38,16 +39,18 @@ interface Props {
 
 const { title, heading = title, submenu, submenuActive, voltar } = Astro.props;
 
-// Contadores do menu (uma transação por página): mensagens não lidas no Inbox e pedidos novos no Painel de Propostas
-// (eventos na etapa de entrada, só com o módulo no plano). Uma falha aqui nunca derruba a tela.
+// Contadores do menu (uma transação por página): mensagens não lidas no Inbox, pedidos novos no Painel de Propostas
+// (eventos na etapa de entrada, só com o módulo no plano) e notificações não lidas do sino. Uma falha aqui nunca
+// derruba a tela.
 const user = Astro.locals.user;
 const propostasNoPlano = podeUsarEm(Astro.locals.plano ?? null, 'propostas');
 const contagens = user
   ? await withTenant(user.tenantId, async (db) => ({
       naoLidas: await contarNaoLidas(db, user),
       pedidosNovos: propostasNoPlano ? await contarPedidosNovos(db) : 0,
-    })).catch(() => ({ naoLidas: 0, pedidosNovos: 0 }))
-  : { naoLidas: 0, pedidosNovos: 0 };
+      sino: await contarNaoLidasDoSino(db, user.id),
+    })).catch(() => ({ naoLidas: 0, pedidosNovos: 0, sino: 0 }))
+  : { naoLidas: 0, pedidosNovos: 0, sino: 0 };
 const badges: BadgesNavegacao = {
   ...(contagens.naoLidas > 0 ? { '/inbox': contagens.naoLidas } : {}),
   ...(contagens.pedidosNovos > 0 ? { '/eventos': contagens.pedidosNovos } : {}),
@@ -57,7 +60,7 @@ const badges: BadgesNavegacao = {
 <Layout title={title}>
   <Sidebar badges={badges} />
   <main class="main-content">
-    <Topbar title={heading} voltar={voltar} />
+    <Topbar title={heading} voltar={voltar} notificacoes={contagens.sino} />
     {submenu && (
       <Submenu items={submenu} activeId={submenuActive}>
         <slot name="submenu-actions" />

@@ -6,6 +6,7 @@ import pkg from '../../../package.json';
 import { systemQuery, withSystem } from '../db';
 import { invalidateTenant } from '../membership';
 import { aplicarDoManager } from '../../server/planos';
+import { receberAvisoDaJornada } from '../../server/notificacoes';
 import {
   HwestaError,
   type HwestaAccount, type HwestaAccountStatus, type HwestaAdapter, type HwestaEntitlements, type HwestaEvent, type HwestaPlan, type HwestaUser,
@@ -203,9 +204,13 @@ const adapter: HwestaAdapter = {
   },
 
   async onEvent(event) {
-    // O Banket ainda não tem central de notificações: o evento fica registrado em hwesta_events e a
-    // resposta do suporte aparece quando o usuário abre o chamado (a tela lê do Manager ao vivo).
-    // Quando houver notificações in-app/e-mail, disparar aqui para event.data.user_id.
+    // Sino (migration 069): passos in-app das Jornadas do Manager viram notificação (server/notificacoes.ts).
+    // Os outros eventos só ficam registrados em hwesta_events (a resposta do suporte aparece ao abrir o chamado, que lê
+    // do Manager ao vivo, e pela jornada de resposta do suporte no sino).
+    if (event.type === 'cr.notification') {
+      const r = await receberAvisoDaJornada(event.data ?? {});
+      if (r.startsWith('ignorado')) console.warn(JSON.stringify({ level: 'warn', event: 'jornada_aviso', delivery: event.id, resultado: r }));
+    }
     await systemQuery(`UPDATE hwesta_events SET processed_at = now() WHERE id = $1`, [event.id]);
   },
 

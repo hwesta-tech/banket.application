@@ -1,0 +1,9 @@
+---
+// Abrir uma notificação: marca como lida e segue para o link dela (ou volta para a lista).
+import { withTenant } from '../../lib/db';
+import { marcarLida } from '../../server/notificacoes';
+
+const user = Astro.locals.user;
+const { link } = await withTenant(user.tenantId, (db) => marcarLida(db, user.id, Astro.params.id ?? ''));
+return Astro.redirect(link ?? '/notificacoes', 303);
+---
