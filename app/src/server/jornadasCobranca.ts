@@ -1,0 +1,174 @@
+// Eventos de cobrança das Jornadas do Manager Hwesta (Matriz A, grupos 5, 6 e 7): teste grátis, assinatura do Stripe,
+// faturas e rebaixamento para o plano Busca. Mesmo contrato de lib/hwesta/jornadas.ts: o Banket avisa o fato depois do
+// COMMIT e, quando o modo do evento é 'live', deixa de mandar o próprio e-mail (quem chama decide pelo modo devolvido).
+//
+// Contato = o proprietário mais antigo (o mesmo e-mail do account.created, para o Manager ligar a pessoa); os demais
+// proprietários e administradores vão em recipients (role owner/admin), para a jornada incluí-los pelo papel. O
+// telefone só vai quando a empresa ligou os avisos no WhatsApp (Configurações › Empresa): é o número que ela autorizou.
+//
+// Nunca lança: em qualquer falha devolve 'off' e quem chama manda o e-mail próprio.
+import { systemQuery } from '../lib/db';
+import { appUrl } from '../lib/mail';
+import { avisarJornada, type ContatoJornada, type ModoJornada } from '../lib/hwesta/jornadas';
+import { emSaoPaulo, somarDias } from '../lib/planos/trial';
+import { DIAS_TENTATIVAS_CARTAO } from '../lib/planos/cobranca';
+
+export type DadosJornada = Record<string, string | number | boolean | null>;
+
+export const dataBR = (iso: string | null | undefined): string => (iso ? iso.slice(0, 10).split('-').reverse().join('/') : '');
+export const dataDe = (d: Date | null | undefined): string => (d ? dataBR(emSaoPaulo(d).data) : '');
+export const brl = (v: number | null | undefined): string =>
+  v == null ? '' : Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
+/** "cartão final 4242" ou "Pix" (texto que completa "a forma de pagamento é …"). */
+export function formaPagamentoTexto(forma: string | null | undefined, final?: string | null): string {
+  if (forma === 'pix') return 'Pix';
+  if (forma === 'cartao') return final ? `cartão final ${final}` : 'cartão de crédito';
+  return '';
+}
+
+export const periodicidadeTexto = (ciclo: string | null | undefined): string => (ciclo === 'ano' ? 'anual' : ciclo === 'mes' ? 'mensal' : '');
+
+/**
+ * Data em que a empresa volta ao plano Busca se a fatura não for paga (regra de lib/planos/cobranca.ts): Pix às 12h do
+ * dia seguinte ao vencimento; cartão depois das novas tentativas do Stripe (teto de DIAS_TENTATIVAS_CARTAO).
+ */
+export function dataDoRebaixamento(vencimento: string, pix: boolean): string {
+  return dataBR(somarDias(pix ? vencimento : somarDias(vencimento, DIAS_TENTATIVAS_CARTAO), 1));
+}
+
+/**
+ * Cartão vencendo: a validade MM/AA vale até o fim do mês; avisa a partir de 30 dias antes desse fim (e só enquanto
+ * não venceu). Devolve o último dia de validade (YYYY-MM-DD) ou null.
+ */
+export function cartaoVencendo(validade: string | null | undefined, hoje: string): string | null {
+  const m = /^(\d{2})\/(\d{2})$/.exec(validade ?? '');
+  if (!m) return null;
+  const mes = Number(m[1]);
+  const ano = 2000 + Number(m[2]);
+  if (mes < 1 || mes > 12) return null;
+  const ultimo = new Date(Date.UTC(ano, mes, 0)).toISOString().slice(0, 10);
+  if (hoje > ultimo) return null;
+  return somarDias(hoje, 30) >= ultimo ? ultimo : null;
+}
+
+interface Pessoa {
+  id: string;
+  nome: string;
+  email: string;
+  role: string;
+  empresa: string;
+  whatsapp: string | null;
+}
+
+const SQL_PESSOAS = `
+  SELECT u.id, u.nome, lower(u.email) AS email, tu.role, t.nome AS empresa,
+         CASE WHEN c.whatsapp_avisos_ativo THEN NULLIF(c.whatsapp_avisos, '') END AS whatsapp
+    FROM tenant_usuarios tu
+    JOIN usuarios u ON u.id = tu.usuario_id
+    JOIN tenants t ON t.id = tu.tenant_id
+    LEFT JOIN configuracoes_tenant c ON c.tenant_id = t.id
+   WHERE tu.tenant_id = $1 AND tu.ativo AND tu.role IN ('owner', 'admin') AND u.email_verificado_em IS NOT NULL
+   ORDER BY (tu.role = 'owner') DESC, tu.created_at`;
+
+/** Contato (proprietário mais antigo) e destinatários (proprietários e administradores) da empresa. */
+export function montarPessoas(rows: Pessoa[]): { contato: ContatoJornada; recipients: ContatoJornada[]; empresa: string } | null {
+  if (!rows.length || rows[0].role !== 'owner') return null;
+  const pessoa = (p: Pessoa, comTelefone: boolean): ContatoJornada => ({
+    role: p.role,
+    name: p.nome.trim(),
+    email: p.email.trim(),
+    user_id: p.id,
+    ...(comTelefone && p.whatsapp ? { phone: p.whatsapp } : {}),
+  });
+  const contato = pessoa(rows[0], true);
+  return { contato, recipients: [contato, ...rows.slice(1).map((p) => pessoa(p, false))], empresa: rows[0].empresa };
+}
+
+/**
+ * Avisa um evento de cobrança da empresa. `id` estável (o Manager e a fila não repetem o mesmo id). Os dados recebem
+ * primeiro_nome, nome_conta e link_faturamento por padrão. Devolve o modo do evento ('off' em falha).
+ */
+export async function avisarCobranca(evento: string, tenantId: string, id: string, dados: DadosJornada = {}): Promise<ModoJornada> {
+  try {
+    const { rows } = await systemQuery<Pessoa>(SQL_PESSOAS, [tenantId]);
+    const pessoas = montarPessoas(rows);
+    if (!pessoas) return 'off';
+    return await avisarJornada(
+      evento,
+      {
+        account_id: tenantId,
+        contact: pessoas.contato,
+        recipients: pessoas.recipients,
+        data: {
+          primeiro_nome: pessoas.contato.name.split(/\s+/)[0] ?? '',
+          nome_conta: pessoas.empresa,
+          link_faturamento: appUrl('/configuracoes/financeiro'),
+          ...dados,
+        },
+      },
+      { id: id.slice(0, 120) }
+    );
+  } catch (err) {
+    console.error('[jornadas] cobrança:', evento, (err as Error).message);
+    return 'off';
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Varredura do agendador: lembrete de vencimento do Pix (D-1) e cartão vencendo (30 dias antes)
+// ---------------------------------------------------------------------------
+
+/**
+ * billing.invoice_due_soon: fatura Pix em aberto da assinatura atual que vence amanhã (a partir das 9h SP).
+ * billing.card_expiring: assinatura no cartão cujo cartão vence nos próximos 30 dias.
+ * Ids estáveis por fatura e por validade: as duas cores do blue-green podem rodar juntas. Devolve quantos avisou.
+ */
+export async function varrerCobrancaJornadas(agora = new Date()): Promise<number> {
+  const { data: hoje, hora } = emSaoPaulo(agora);
+  if (hora < 9) return 0;
+  let n = 0;
+
+  const { rows: faturas } = await systemQuery<{ tenant_id: string; stripe_id: string; valor: number; vencimento: string; plano_nome: string | null }>(
+    `SELECT f.tenant_id, f.stripe_id, f.valor_restante AS valor, to_char(f.vencimento, 'YYYY-MM-DD') AS vencimento, p.nome AS plano_nome
+       FROM assinatura_faturas f
+       JOIN tenants t ON t.id = f.tenant_id AND t.stripe_assinatura_id = f.assinatura_id
+       LEFT JOIN planos p ON p.id = COALESCE(f.plano_id, t.plano_pendente_id, t.plano_id)
+      WHERE f.status = 'open' AND f.cobranca = 'send_invoice' AND f.valor_restante > 0 AND f.vencimento = $1::date`,
+    [somarDias(hoje, 1)]
+  );
+  for (const f of faturas) {
+    const modo = await avisarCobranca('billing.invoice_due_soon', f.tenant_id, `fatura_vencendo:${f.stripe_id}`, {
+      nome_plano: f.plano_nome ?? '',
+      valor_fatura: brl(f.valor),
+      data_vencimento: dataBR(f.vencimento),
+      data_suspensao: dataDoRebaixamento(f.vencimento, true),
+      link_fatura: appUrl(`/configuracoes/financeiro/pagar/${f.stripe_id}`),
+    });
+    if (modo !== 'off') n++;
+  }
+
+  const { rows: cartoes } = await systemQuery<{ id: string; cartao_final: string | null; cartao_validade: string | null; periodo_fim: Date | null }>(
+    `SELECT t.id, t.cartao_final, t.cartao_validade, t.periodo_fim FROM tenants t
+      WHERE t.forma_pagamento = 'cartao' AND t.cartao_validade IS NOT NULL AND NOT t.cancelar_no_fim
+        AND t.stripe_assinatura_status IN ('active', 'trialing', 'past_due')`
+  );
+  for (const c of cartoes) {
+    if (!cartaoVencendo(c.cartao_validade, hoje)) continue;
+    const modo = await avisarCobranca('billing.card_expiring', c.id, `cartao_vencendo:${c.id}:${c.cartao_final}:${c.cartao_validade}`, {
+      final_cartao: c.cartao_final ?? '',
+      validade_cartao: c.cartao_validade ?? '',
+      data_proxima_cobranca: dataDe(c.periodo_fim),
+      link_pagamento: appUrl('/configuracoes/financeiro'),
+    });
+    if (modo !== 'off') n++;
+  }
+  return n;
+}
+
+/** O que continua no plano Busca (texto de "o que continua disponível" no rebaixamento). */
+export const RESUMO_PLANO_BUSCA =
+  'o perfil no Banket Busca (Perfil Simples), os pedidos recebidos por ele, 1 usuário e o histórico dos últimos 3 meses. Nada foi apagado: o resto volta ao assinar um plano.';
+
+/** Prazo do estorno pelo meio de pagamento (texto que completa "em até …"). */
+export const prazoDoReembolso = (pix: boolean): string => (pix ? '1 dia útil' : '10 dias úteis');

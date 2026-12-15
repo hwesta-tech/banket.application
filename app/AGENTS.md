@@ -1362,6 +1362,17 @@ transacionais usam `emailLayout` (título, parágrafos, botão, rodapé); os do 
   agendado e rebaixamento (dedup em `plano_avisos`). Sem `STRIPE_SECRET_KEY` ou sem preço no plano
   (`scripts/stripe-bootstrap.mjs` grava os ids), "Assinar" vira "Falar com a equipe". O Manager continua podendo
   trocar o plano pelo HCP (`plan_slug`); ver INTEGRACAO_HWESTA.md.
+- **Cobrança nas Jornadas do Manager** (15/12/2026, migration 068, `server/jornadasCobranca.ts`): teste e cobrança
+  viram eventos (`avisarCobranca`, depois do commit; contato = proprietário mais antigo, telefone só com os avisos do
+  WhatsApp ligados; owner/admin em `recipients`). Com o evento em `live` o e-mail próprio não sai. Mapa: D-7
+  `billing.trial_milestone7`, D-1 `billing.trial_milestone1`, fim do teste `billing.trial_expired`, assinatura
+  confirmada `billing.subscription_activated`, pagamento recusado `billing.payment_failed`, fatura Pix
+  `billing.invoice_generated`, cancelamento agendado `billing.subscription_cancelled`, rebaixamentos
+  `plan.downgraded_to_free`. Só pela jornada (não havia e-mail): `billing.payment_succeeded` (pagamentos depois do
+  1º), `billing.subscription_reactivated`, `billing.payment_action_required`, `billing.renewal_upcoming` (cartão,
+  `invoice.upcoming`), `billing.refund_issued`, `billing.payment_method_updated`, `plan.changed` (troca com
+  assinatura) e, no agendador (`varrerCobrancaJornadas`), `billing.invoice_due_soon` (Pix vence amanhã) e
+  `billing.card_expiring` (30 dias). O aviso do último dia do teste (D0) não tem evento e segue por e-mail.
 
 ### Banket Busca: vitrine pública — app à parte em `../busca` (`busca.banket.com.br`)
 - Desde 12/2026 a vitrine pública (busca, perfil, categorias e cidades, sitemaps, API `/api/vitrine/*`, página de

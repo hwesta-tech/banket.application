@@ -39,6 +39,17 @@ import { emSaoPaulo } from '../lib/planos/trial';
 import { PIX_DIAS_PARA_PAGAR, PIX_QR_SEGUNDOS, cobrancaConfigurada, comStripe, idDe, instante, stripe } from '../lib/stripe';
 import { emailLayout } from './emails';
 import { destinatarios, planoPorId, rebaixarParaBusca, registrarUpsell, trocarPlano, type Plano } from './planos';
+import {
+  RESUMO_PLANO_BUSCA,
+  avisarCobranca,
+  brl,
+  dataBR,
+  dataDe,
+  dataDoRebaixamento,
+  formaPagamentoTexto,
+  periodicidadeTexto,
+  prazoDoReembolso,
+} from './jornadasCobranca';
 
 // ---------------------------------------------------------------------------
 // Leitura
@@ -416,9 +427,9 @@ export async function trocarPlanoDaAssinatura(user: SessionUser, planoId: string
       return plano;
     }
 
-    await withTenant(tenantId, async (db) => {
+    const troca = await withTenant(tenantId, async (db) => {
       await db.query('UPDATE tenants SET cobranca_intervalo = $2 WHERE id = $1', [tenantId, ciclo]);
-      await trocarPlano(db, tenantId, plano.id, {
+      return trocarPlano(db, tenantId, plano.id, {
         motivo: subida ? 'upgrade' : 'downgrade',
         origem: 'stripe',
         usuarioId: user.id,
@@ -426,6 +437,7 @@ export async function trocarPlanoDaAssinatura(user: SessionUser, planoId: string
         manterTrial: nova.status === 'trialing',
       });
     });
+    if (troca) await avisarPlanoMudou(tenantId, c.plano_nome, plano, `plano:${atual.id}:${precoId}:${Math.floor(Date.now() / 60_000)}`);
     return plano;
   });
 }
@@ -607,10 +619,20 @@ export async function sincronizarAssinatura(sub: Stripe.Subscription): Promise<{
   const pm = typeof sub.default_payment_method === 'object' ? (sub.default_payment_method as Stripe.PaymentMethod | null) : null;
   const cartao = pm?.card;
 
-  return withTenant(tenantId, async (db) => {
-    const { rows } = await db.query<{ stripe_assinatura_id: string | null }>('SELECT stripe_assinatura_id FROM tenants WHERE id = $1', [tenantId]);
+  const r = await withTenant(tenantId, async (db) => {
+    const { rows } = await db.query<{ stripe_assinatura_id: string | null; forma_pagamento: Forma | null; cartao_final: string | null }>(
+      'SELECT stripe_assinatura_id, forma_pagamento, cartao_final FROM tenants WHERE id = $1',
+      [tenantId]
+    );
     // Assinatura encerrada que não é a atual (substituída, ou já tratada no rebaixamento): evento atrasado não regrava.
-    if (ASSINATURA_ENCERRADA.has(sub.status) && rows[0]?.stripe_assinatura_id !== sub.id) return { tenantId, planoId, ignorada: true };
+    if (ASSINATURA_ENCERRADA.has(sub.status) && rows[0]?.stripe_assinatura_id !== sub.id) return { tenantId, planoId, ignorada: true, formaMudou: false };
+    const antes = rows[0];
+    const forma: Forma = pix ? 'pix' : 'cartao';
+    const final = pix ? null : cartao?.last4 ?? null;
+    // Troca da forma de pagamento na MESMA assinatura (cartão novo pelo Portal, cartão ↔ Pix); a 1ª gravação não conta
+    const formaMudou =
+      antes?.stripe_assinatura_id === sub.id && Boolean(antes.forma_pagamento) && (forma === 'pix' || Boolean(final)) &&
+      (antes.forma_pagamento !== forma || (forma === 'cartao' && Boolean(antes.cartao_final) && antes.cartao_final !== final));
     await db.query(
       `UPDATE tenants SET
           stripe_customer_id = COALESCE(stripe_customer_id, $2), stripe_assinatura_id = $3, stripe_assinatura_status = $4,
@@ -626,8 +648,15 @@ export async function sincronizarAssinatura(sub: Stripe.Subscription): Promise<{
       ]
     );
     invalidar(tenantId);
-    return { tenantId, planoId, ignorada: false };
+    return { tenantId, planoId, ignorada: false, formaMudou };
   });
+  if (r.formaMudou) {
+    await avisarCobranca('billing.payment_method_updated', tenantId, `forma:${sub.id}:${pm?.id ?? (pix ? 'pix' : 'cartao')}`, {
+      forma_pagamento: formaPagamentoTexto(pix ? 'pix' : 'cartao', cartao?.last4),
+      data_alteracao: dataDe(new Date()),
+    });
+  }
+  return { tenantId: r.tenantId, planoId: r.planoId, ignorada: r.ignorada };
 }
 
 /** Upsert da fatura em assinatura_faturas. */
@@ -693,9 +722,10 @@ export async function promoverPlano(tenantId: string, sub: Stripe.Subscription, 
     const paga = (inv?.status === 'paid' && (inv.amount_paid ?? 0) > 0) || (await teveFaturaPaga(tenantId, sub.id));
     if (!paga || (await temFaturaAberta(tenantId, sub.id))) return false;
   }
-  return withTenant(tenantId, async (db) => {
-    const { rows } = await db.query<{ plano_id: string | null; gratuito: boolean | null }>(
-      'SELECT t.plano_id, p.gratuito FROM tenants t LEFT JOIN planos p ON p.id = t.plano_id WHERE t.id = $1',
+  const jaPagou = await teveFaturaPaga(tenantId, sub.id, inv?.id ?? undefined);
+  const mudou = await withTenant(tenantId, async (db) => {
+    const { rows } = await db.query<{ plano_id: string | null; gratuito: boolean | null; plano_nome: string | null }>(
+      'SELECT t.plano_id, p.gratuito, p.nome AS plano_nome FROM tenants t LEFT JOIN planos p ON p.id = t.plano_id WHERE t.id = $1',
       [tenantId]
     );
     const encerraTeste = sub.status !== 'trialing';
@@ -705,13 +735,31 @@ export async function promoverPlano(tenantId: string, sub: Stripe.Subscription, 
         [tenantId, encerraTeste]
       );
       invalidar(tenantId);
-      return false;
+      return null;
     }
     await trocarPlano(db, tenantId, planoId, {
       motivo: 'assinatura', origem: 'stripe', dados: { stripe_assinatura_id: sub.id, fatura: inv?.id ?? null }, manterTrial: !encerraTeste,
     });
     await registrarUpsell(db, { id: null, tenantId }, 'assinatura_concluida', null, { plano_id: planoId, de_gratuito: rows[0]?.gratuito === true });
-    return true;
+    return { deNome: rows[0]?.plano_nome ?? null, dePago: Boolean(rows[0]?.plano_id) && rows[0]?.gratuito === false };
+  });
+  if (!mudou) return false;
+  // Plano pago trocado por outro numa assinatura que já pagou (subida no Pix, depois de paga a diferença): mudança de
+  // plano. A 1ª contratação é a assinatura ativada (avisada em tratarFatura), não uma mudança.
+  if (mudou.dePago && jaPagou) {
+    const plano = await withSystem((db) => planoPorId(db, planoId));
+    if (plano) await avisarPlanoMudou(tenantId, mudou.deNome, plano, `plano:${sub.id}:${inv?.id ?? planoId}`);
+  }
+  return true;
+}
+
+/** plan.changed: plano anterior e novo, com a descrição do novo como resumo do que muda. */
+async function avisarPlanoMudou(tenantId: string, deNome: string | null, para: Plano, id: string): Promise<void> {
+  await avisarCobranca('plan.changed', tenantId, id, {
+    plano_anterior: deNome ?? '',
+    nome_plano: para.nome,
+    data_alteracao: dataDe(new Date()),
+    resumo_limites: para.descricao ?? '',
   });
 }
 
@@ -842,7 +890,11 @@ export async function marcarEventoStripe(id: string, tenantId: string | null, er
 }
 
 async function tratarFatura(evento: Stripe.Event): Promise<string | null> {
-  if (evento.type === 'invoice.upcoming') return resolverTenant(evento.data.object);
+  if (evento.type === 'invoice.upcoming') {
+    const tenantId = await resolverTenant(evento.data.object);
+    if (tenantId) await avisarRenovacao(tenantId, evento.data.object as Stripe.Invoice);
+    return tenantId;
+  }
   const s = stripe();
   const inv = await s.invoices.retrieve((evento.data.object as Stripe.Invoice).id!);
   const sinc = await sincronizarFatura(inv);
@@ -867,9 +919,23 @@ async function tratarFatura(evento: Stripe.Event): Promise<string | null> {
     }
     if (assinaturaId && !(await teveFaturaPaga(tenantId, assinaturaId, inv.id))) {
       await avisar(tenantId, 'ativada', assinaturaId, { valor: inv.amount_paid / 100 });
+    } else if (assinaturaId) {
+      // Pagamentos seguintes (renovação, diferença de plano): recibo pela jornada; não havia e-mail próprio
+      await avisarPagamento(tenantId, inv);
     }
   } else if (evento.type === 'invoice.payment_failed' && inv.attempt_count === 1) {
-    await avisar(tenantId, 'pagamento_falhou', inv.id!, { valor: inv.amount_due / 100 });
+    const ts = inv.due_date || inv.status_transitions?.finalized_at || null;
+    await avisar(tenantId, 'pagamento_falhou', inv.id!, {
+      valor: inv.amount_due / 100,
+      vencimento: ts ? emSaoPaulo(new Date(ts * 1000)).data : emSaoPaulo(new Date()).data,
+      pix: inv.collection_method === 'send_invoice',
+    });
+  } else if (evento.type === 'invoice.payment_action_required') {
+    await avisarCobranca('billing.payment_action_required', tenantId, `3ds:${inv.id}:${inv.attempt_count ?? 0}`, {
+      final_cartao: (await withSystem((db) => carregarCobranca(db, tenantId)))?.cartao_final ?? '',
+      valor_fatura: brl(inv.amount_due / 100),
+      link_fatura: inv.hosted_invoice_url ?? appUrl('/configuracoes/financeiro'),
+    });
   } else if (evento.type === 'invoice.finalized' && inv.collection_method === 'send_invoice' && inv.amount_due > 0) {
     await avisar(tenantId, 'fatura_pix', inv.id!, { valor: inv.amount_due / 100, vencimento: inv.due_date ? emSaoPaulo(new Date(inv.due_date * 1000)).data : '', faturaId: inv.id! });
   }
@@ -888,6 +954,13 @@ async function tratarAssinatura(evento: Stripe.Event): Promise<string | null> {
     const antes = (evento.data.previous_attributes ?? {}) as Partial<Stripe.Subscription>;
     if (antes.cancel_at_period_end === false && sub.cancel_at_period_end) {
       await avisar(tenantId, 'cancelamento_agendado', `${sub.id}:${sub.cancel_at}`, { fim: sub.cancel_at ? emSaoPaulo(new Date(sub.cancel_at * 1000)).data : '' });
+    }
+    if (antes.cancel_at_period_end === true && !sub.cancel_at_period_end && !ASSINATURA_ENCERRADA.has(sub.status)) {
+      const c = await withSystem((db) => carregarCobranca(db, tenantId));
+      await avisarCobranca('billing.subscription_reactivated', tenantId, `reativada:${evento.id}`, {
+        nome_plano: c?.plano_nome ?? '',
+        data_proxima_cobranca: dataDe(c?.periodo_fim),
+      });
     }
   }
   if (evento.type === 'customer.subscription.deleted' && !(await teveFaturaPaga(tenantId, sub.id))) {
@@ -914,6 +987,15 @@ async function tratarEstorno(evento: Stripe.Event): Promise<string | null> {
   const charge = await s.charges.retrieve(chargeId);
   const tenantId = await resolverTenant(charge);
   if (!tenantId) return null;
+  if (!contestacao && charge.amount_refunded > 0) {
+    // charge.refunded e refund.* chegam para o mesmo reembolso: o id pelo total já devolvido junta os dois
+    const pix = charge.payment_method_details?.type === 'pix';
+    await avisarCobranca('billing.refund_issued', tenantId, `reembolso:${charge.id}:${charge.amount_refunded}`, {
+      valor_reembolso: brl(charge.amount_refunded / 100),
+      forma_pagamento: pix ? 'Pix' : 'cartão de crédito',
+      prazo_reembolso: prazoDoReembolso(pix),
+    });
+  }
   if (!contestacao && !charge.refunded) {
     console.warn('[stripe] estorno parcial (sem rebaixar)', charge.id, tenantId, charge.amount_refunded / 100);
     return tenantId;
@@ -1055,23 +1137,120 @@ export async function varrerCobranca(agora = new Date()): Promise<{ rebaixadas: 
 // E-mails de cobrança (owner/admin), com dedup em plano_avisos
 // ---------------------------------------------------------------------------
 
-type Aviso = 'ativada' | 'pagamento_falhou' | 'fatura_pix' | 'cancelamento_agendado' | 'rebaixada_inadimplencia' | 'rebaixada_cancelamento' | 'rebaixada_estorno';
+export type Aviso = 'ativada' | 'pagamento_falhou' | 'fatura_pix' | 'cancelamento_agendado' | 'rebaixada_inadimplencia' | 'rebaixada_cancelamento' | 'rebaixada_estorno';
 const CHAVE: Record<Aviso, string> = {
   ativada: 'at', pagamento_falhou: 'pf', fatura_pix: 'px', cancelamento_agendado: 'cn', rebaixada_inadimplencia: 'ri', rebaixada_cancelamento: 'rc',
   rebaixada_estorno: 're',
 };
 
-const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-const dataBR = (iso?: string) => (iso ? iso.split('-').reverse().join('/') : '');
 
-async function avisar(tenantId: string, aviso: Aviso, ref: string, ctx: { valor?: number; vencimento?: string; faturaId?: string; fim?: string; planoNome?: string }): Promise<void> {
+interface ContextoAviso {
+  valor?: number;
+  vencimento?: string;
+  faturaId?: string;
+  fim?: string;
+  planoNome?: string;
+  pix?: boolean;
+}
+
+/** Evento de jornada de cada e-mail de cobrança (os três rebaixamentos são o mesmo evento, com o motivo no texto). */
+const EVENTO_DO_AVISO: Record<Aviso, string> = {
+  ativada: 'billing.subscription_activated',
+  pagamento_falhou: 'billing.payment_failed',
+  fatura_pix: 'billing.invoice_generated',
+  cancelamento_agendado: 'billing.subscription_cancelled',
+  rebaixada_inadimplencia: 'plan.downgraded_to_free',
+  rebaixada_cancelamento: 'plan.downgraded_to_free',
+  rebaixada_estorno: 'plan.downgraded_to_free',
+};
+
+/** Dados da jornada de um aviso de cobrança (variáveis das jornadas do Banket no Manager). */
+export function dadosDoAvisoCobranca(aviso: Aviso, ctx: ContextoAviso, c: Cobranca | null, hoje = new Date()): Record<string, string> {
+  const plano = ctx.planoNome || c?.plano_nome || '';
+  const faturamento = appUrl('/configuracoes/financeiro');
+  switch (aviso) {
+    case 'ativada':
+      return {
+        nome_plano: plano,
+        valor_plano: brl(ctx.valor),
+        periodicidade: periodicidadeTexto(c?.cobranca_intervalo),
+        forma_pagamento: formaPagamentoTexto(c?.forma_pagamento, c?.cartao_final),
+        data_proxima_cobranca: dataDe(c?.periodo_fim),
+      };
+    case 'pagamento_falhou':
+      return {
+        valor_fatura: brl(ctx.valor),
+        final_cartao: c?.cartao_final ?? '',
+        data_suspensao: ctx.vencimento ? dataDoRebaixamento(ctx.vencimento, ctx.pix === true) : '',
+        link_pagamento: faturamento,
+      };
+    case 'fatura_pix':
+      return {
+        nome_plano: plano,
+        valor_fatura: brl(ctx.valor),
+        data_vencimento: dataBR(ctx.vencimento),
+        link_fatura: ctx.faturaId ? appUrl(`/configuracoes/financeiro/pagar/${ctx.faturaId}`) : faturamento,
+      };
+    case 'cancelamento_agendado':
+      return { nome_plano: plano, data_cancelamento: dataDe(hoje), data_fim_acesso: dataBR(ctx.fim) };
+    default: {
+      const motivo: Record<string, string> = {
+        rebaixada_inadimplencia: `A fatura do plano ${plano} não foi paga.`,
+        rebaixada_cancelamento: `A assinatura do plano ${plano} foi encerrada.`,
+        rebaixada_estorno: `O pagamento da assinatura do plano ${plano} foi estornado ou contestado junto ao cartão.`,
+      };
+      return {
+        nome_plano: 'Busca',
+        plano_anterior: plano,
+        data_alteracao: dataDe(hoje),
+        motivo_rebaixamento: motivo[aviso] ?? '',
+        resumo_limites: RESUMO_PLANO_BUSCA,
+        link_planos: appUrl('/planos'),
+      };
+    }
+  }
+}
+
+/** Recibo de um pagamento que não é o primeiro da assinatura (billing.payment_succeeded). */
+async function avisarPagamento(tenantId: string, inv: Stripe.Invoice): Promise<void> {
+  if ((inv.amount_paid ?? 0) <= 0) return;
+  const c = await withSystem((db) => carregarCobranca(db, tenantId));
+  const periodo = (inv.lines?.data?.[0] as { period?: { start?: number; end?: number } } | undefined)?.period;
+  await avisarCobranca('billing.payment_succeeded', tenantId, `pagamento:${inv.id}`, {
+    valor_pago: brl(inv.amount_paid / 100),
+    nome_plano: c?.plano_nome ?? '',
+    competencia: periodo?.start && periodo?.end ? `${dataDe(instante(periodo.start))} a ${dataDe(instante(periodo.end))}` : '',
+    data_proxima_cobranca: dataDe(c?.periodo_fim),
+    link_recibo: inv.hosted_invoice_url ?? appUrl('/configuracoes/financeiro'),
+  });
+}
+
+/** Renovação próxima (invoice.upcoming): só cartão com cobrança automática e assinatura que vai continuar. */
+async function avisarRenovacao(tenantId: string, inv: Stripe.Invoice): Promise<void> {
+  if (inv.collection_method === 'send_invoice' || (inv.amount_due ?? 0) <= 0) return;
+  const c = await withSystem((db) => carregarCobranca(db, tenantId));
+  if (!c || !temAssinatura(c) || c.cancelar_no_fim || c.forma_pagamento !== 'cartao') return;
+  const quando = inv.next_payment_attempt ?? inv.period_end ?? null;
+  await avisarCobranca('billing.renewal_upcoming', tenantId, `renovacao:${c.stripe_assinatura_id}:${quando ?? ''}`, {
+    nome_plano: c.plano_nome ?? '',
+    data_renovacao: dataDe(instante(quando)),
+    valor_fatura: brl(inv.amount_due / 100),
+    final_cartao: c.cartao_final ?? '',
+  });
+}
+
+async function avisar(tenantId: string, aviso: Aviso, ref: string, ctx: ContextoAviso): Promise<void> {
   try {
+    const { rowCount: novo } = await systemQuery('INSERT INTO plano_avisos (tenant_id, chave) VALUES ($1, $2) ON CONFLICT DO NOTHING', [
+      tenantId,
+      `cob:${CHAVE[aviso]}:${ref}`.slice(0, 80),
+    ]);
+    if (!novo) return;
+    // Jornada do Manager; o e-mail próprio só sai se o modo do evento não for 'live'
+    const c = await withSystem((db) => carregarCobranca(db, tenantId));
+    const modo = await avisarCobranca(EVENTO_DO_AVISO[aviso], tenantId, `cob_${aviso}:${ref}`, dadosDoAvisoCobranca(aviso, ctx, c));
+    if (modo === 'live') return;
     await withSystem(async (db) => {
-      const { rowCount } = await db.query('INSERT INTO plano_avisos (tenant_id, chave) VALUES ($1, $2) ON CONFLICT DO NOTHING', [
-        tenantId,
-        `cob:${CHAVE[aviso]}:${ref}`.slice(0, 80),
-      ]);
-      if (!rowCount) return;
       const pessoas = await destinatarios(db, tenantId);
       if (!pessoas.length) return;
       const ent = await entitlements(tenantId, db);

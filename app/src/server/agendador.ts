@@ -12,6 +12,7 @@ import { renovarTokensInstagram } from './instagram';
 import { processarPendentesInstagram } from './inbox/instagram';
 import { iniciarEnvioJornadas } from '../lib/hwesta/jornadas';
 import { varrerPrimeiroValor } from './jornadas';
+import { varrerCobrancaJornadas } from './jornadasCobranca';
 
 const INTERVALO_MS = 10 * 60_000;
 const PRIMEIRA_MS = 30_000;
@@ -64,6 +65,13 @@ async function tique(): Promise<void> {
     if (n) console.log(`[agendador] jornadas: ${n} marco(s) de valor`);
   } catch (err) {
     console.error('[agendador] marco de valor falhou:', err);
+  }
+  // Cobrança nas Jornadas do Manager: fatura Pix vencendo amanhã e cartão vencendo
+  try {
+    const n = await varrerCobrancaJornadas();
+    if (n) console.log(`[agendador] jornadas: ${n} aviso(s) de cobrança`);
+  } catch (err) {
+    console.error('[agendador] avisos de cobrança falharam:', err);
   }
   try {
     const n = await avisarPrazosVencendo();

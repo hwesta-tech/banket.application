@@ -16,6 +16,7 @@ import { avisoDoDia, deveRebaixar, emSaoPaulo, fimDoTrial, recusaVigente, type A
 import type { HwestaEntitlements } from '../lib/hwesta/types';
 import { emailLayout } from './emails';
 import { aplicarExcedentesBusca, atualizarEnderecosPeloNome, sincronizarNivel } from './busca/perfil';
+import { avisarCobranca } from './jornadasCobranca';
 
 export interface Plano {
   id: string;
@@ -366,9 +367,17 @@ export async function rebaixarParaBusca(
   if (!troca) return false;
   await registrarUpsell(db, { id: null, tenantId }, 'rebaixado', null, { motivo, plano_anterior: ent.planoSlug });
   if (motivo === 'trial_encerrado') {
-    await depoisDoCommit(tenantId, `trial:${ent.trialAte ?? ''}:fim`, db, () =>
-      enviarEmailTrial(tenantId, 'fim', { planoNome: ent.planoNome ?? '', ate: ent.trialAte ?? '' })
-    );
+    // Jornada billing.trial_expired (teste encerrado: a empresa voltou ao plano Busca); o e-mail próprio só sai se o
+    // modo não for 'live'
+    await depoisDoCommit(tenantId, `trial:${ent.trialAte ?? ''}:fim`, db, async () => {
+      const modo = await avisarCobranca('billing.trial_expired', tenantId, `trial_fim:${tenantId}:${ent.trialAte ?? ''}`, {
+        nome_plano: ent.planoNome ?? '',
+        data_fim_trial: dataBR(ent.trialAte ?? ''),
+        situacao_conta: 'A empresa voltou ao plano Busca: o perfil no Banket Busca e os pedidos continuam, e nada foi apagado.',
+        link_planos: appUrl('/planos'),
+      });
+      if (modo !== 'live') await enviarEmailTrial(tenantId, 'fim', { planoNome: ent.planoNome ?? '', ate: ent.trialAte ?? '' });
+    });
   }
   return true;
 }
@@ -401,6 +410,19 @@ async function depoisDoCommit(tenantId: string, chave: string, db: Db, enviar: (
   }, 3_000).unref?.();
 }
 
+/** Evento de jornada de cada aviso do teste (Matriz A 5.2 e 5.3). O fim do teste (5.4) sai no rebaixamento. */
+export const EVENTO_DO_AVISO: Partial<Record<AvisoTrial, string>> = {
+  d7: 'billing.trial_milestone7',
+  d1: 'billing.trial_milestone1',
+};
+
+/** Dados da jornada de um aviso do teste. */
+export const dadosDoAviso = (planoNome: string, ate: string): Record<string, string> => ({
+  nome_plano: planoNome,
+  data_fim_trial: dataBR(ate),
+  link_planos: appUrl('/configuracoes/financeiro'),
+});
+
 /**
  * Varredura do agendador: rebaixa testes vencidos (D+1 12h) e envia os avisos D-7, D-1 e D0 (9h), com dedup em
  * plano_avisos. Uma transação por empresa (um erro numa não desfaz as outras) e e-mail só depois do commit.
@@ -428,7 +450,11 @@ export async function varrerTrials(agora = new Date()): Promise<{ rebaixadas: nu
         `trial:${t.trial_ate}:${aviso}`,
       ]);
       if (!rowCount) continue;
-      await enviarEmailTrial(t.id, aviso, { planoNome: t.plano_nome, ate: t.trial_ate });
+      // Jornada do aviso (D-7 e D-1); o e-mail próprio só sai se o modo não for 'live'. O último dia (D0) não tem
+      // evento na Matriz A: continua com o e-mail do Banket.
+      const evento = EVENTO_DO_AVISO[aviso];
+      const modo = evento ? await avisarCobranca(evento, t.id, `trial_${aviso}:${t.id}:${t.trial_ate}`, dadosDoAviso(t.plano_nome, t.trial_ate)) : 'off';
+      if (modo !== 'live') await enviarEmailTrial(t.id, aviso, { planoNome: t.plano_nome, ate: t.trial_ate });
       avisos++;
     } catch (err) {
       console.error(`[planos] varredura do trial falhou para ${t.id}:`, err);
