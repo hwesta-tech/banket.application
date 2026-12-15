@@ -1,6 +1,7 @@
 import { defineConfig } from 'astro/config';
 import node from '@astrojs/node';
 import preact from '@astrojs/preact';
+import { cspApp, scriptsEmArquivo } from './src/lib/csp-politica.mjs';
 
 // https://astro.build/config
 export default defineConfig({
@@ -18,8 +19,13 @@ export default defineConfig({
       { protocol: 'https', hostname: 'app.banket.com.br' },
       { hostname: 'localhost' },
     ],
+    // Content-Security-Policy: o Astro monta o cabeçalho de cada página com a lista de lib/csp-politica.mjs e o
+    // hash dos scripts que ele gera; lib/csp.ts (middleware) decide se só relata ou bloqueia (CSP_MODO)
+    csp: cspApp,
   },
   vite: {
+    // Scripts sempre em arquivo (nunca embutidos na página), para passarem na CSP sem 'unsafe-inline'
+    build: { assetsInlineLimit: scriptsEmArquivo },
     server: {
       watch: {
         usePolling: true,

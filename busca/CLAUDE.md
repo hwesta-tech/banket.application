@@ -23,6 +23,9 @@ commits) estão em [../app/CLAUDE.md](../app/CLAUDE.md) e valem aqui.
 - **Dados de coleta** (`dados/`: scrapping, imagens, `sites.csv`) ficam só na VPS, fora do git e da imagem.
 - Testes: `npm test` (vitest) e `npm run check`. Os e2e que exercitam vitrine e cadastro juntos ficam em
   `../app/tests/e2e` (variável `VITRINE`, padrão `http://localhost:4322`).
+- **Content-Security-Policy**: lista em `../app/src/lib/csp-politica.mjs` (`cspBusca`), aplicada por `@app/lib/csp`
+  no middleware; em modo relato até `BUSCA_CSP_MODO=bloqueio`. Sem `is:inline` nem `onclick=`; domínio externo novo
+  no navegador entra na lista antes do deploy.
 - Deploy: `make busca-deploy` em `../app` (sem blue-green: poucos segundos de troca). Mudança em código comum pede
   também `make deploy`.
 

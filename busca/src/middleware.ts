@@ -2,6 +2,7 @@
 // cadastro, termos) fica em app.banket.com.br: links antigos para essas rotas neste host seguem para lá.
 import { defineMiddleware } from 'astro:middleware';
 import { appUrl } from '@app/lib/mail';
+import { aplicarCsp } from '@app/lib/csp';
 
 // Rotas do SaaS que já responderam neste host (até 12/2026 os dois eram o mesmo app, separados pelo middleware)
 const DO_APP = ['/busca', '/auth', '/dashboard', '/termos', '/privacidade', '/f', '/p', '/equipe', '/uploads', '/ajuda', '/configuracoes'];
@@ -16,13 +17,16 @@ const CABECALHOS: Record<string, string> = {
 };
 
 function comCabecalhos(response: Response): Response {
+  // Content-Security-Policy das páginas HTML (@app/lib/csp): travas sempre; a política de scripts relata ou bloqueia
   try {
     for (const [k, v] of Object.entries(CABECALHOS)) if (!response.headers.has(k)) response.headers.set(k, v);
+    aplicarCsp(response.headers, 'banket-busca');
     return response;
   } catch {
     // Headers imutáveis (ex.: Response.redirect): copia a resposta
     const copia = new Response(response.body, response);
     for (const [k, v] of Object.entries(CABECALHOS)) copia.headers.set(k, v);
+    aplicarCsp(copia.headers, 'banket-busca');
     return copia;
   }
 }

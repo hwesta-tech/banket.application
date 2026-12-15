@@ -141,6 +141,21 @@ Manager fora do ar ou lento (3 s) → o cadastro segue.
 - Captcha: Cloudflare Turnstile (`src/lib/turnstile.ts`, variáveis `TURNSTILE_SITE_KEY` e `TURNSTILE_SECRET_KEY`), o mesmo dos quatro sistemas. A verificação é feita aqui, direto na Cloudflare, para não depender do Manager; Cloudflare fora do ar → o cadastro é recusado e a equipe avisada. Sem as chaves, fica desligado.
 - O cadastro com Google e o convite de equipe não passam pela consulta.
 
+## Content-Security-Policy (desde 15/12/2026)
+
+Mesmo desenho nos quatro sistemas e no Manager, em duas camadas:
+
+- **Travas** (bloqueiam): a página não abre dentro de outro site, não aceita `<base>` de fora nem `<object>`/`<embed>`.
+- **Alvo** (política de scripts, estilos, conexões, iframes e destino de formulário): a lista fica em
+  `src/lib/csp-politica.mjs`; o Astro monta o cabeçalho de cada página (`security.csp`) com ela e o hash dos scripts que ele gera;
+  `src/lib/csp.ts` (middleware) decide: `CSP_MODO=relato` (padrão) manda o alvo como `Report-Only` e o navegador avisa o
+  Manager do que seria bloqueado (`POST /api/public/seguranca/csp?app=banket`; para ver: `make seg-csp APP=banket` em
+  `/var/www/hwesta/manager`); `CSP_MODO=bloqueio` faz o alvo valer. O Banket Busca usa a mesma lista (`cspBusca`), com `app=banket-busca` e a variável `BUSCA_CSP_MODO`. O formulário público `/f/*` fica sem `frame-ancestors` (é embutido no site do buffet e na vitrine).
+- Scripts saem sempre como arquivo de `/_astro/` (`vite.build.assetsInlineLimit`), nunca embutidos. Script embutido à
+  mão (`is:inline`, `define:vars`) e `onclick=` não passam no alvo: use `<script>` comum e `addEventListener`.
+- Domínio externo novo no navegador (script, fonte, API, iframe) entra na lista **antes** do deploy.
+- Se o middleware falha antes de responder, a página de erro sai com o alvo já em bloqueio (o Astro a emite direto).
+
 ## Como conferir
 
 ```bash

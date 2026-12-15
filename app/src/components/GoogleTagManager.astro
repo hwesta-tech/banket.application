@@ -1,6 +1,6 @@
 ---
 // Google Tag Manager do app (app.banket.com.br, GTM-MXR2K7FR) e do Banket Busca (busca.banket.com.br, GTM-MW2LK75W).
-// Fonte única dos IDs. O site institucional (banket.com.br) é HTML estático e tem container próprio: assets/js/gtm.js.
+// Fonte única dos IDs: lib/csp-politica.mjs. O site institucional (banket.com.br) é HTML estático e tem container próprio: assets/js/gtm.js.
 //
 // Snippet oficial do GTM: o push de {'gtm.start', event: 'gtm.js'} é o que dispara os acionadores de página
 // ("Todas as páginas"); sem ele as tags de visualização não disparam.
@@ -10,6 +10,8 @@
 // Não carrega em endereço com código de acesso ou dado pessoal (?token=, ?email=, /p/<token>, /print/*): a visualização
 // de página manda a URL inteira ao Analytics. A regra fica aqui porque as páginas 404 e 500 também saem nesses endereços.
 // Só carrega em produção.
+import { GTM_IDS, snippetGtm } from '../lib/csp-politica.mjs';
+
 interface Props {
   container?: 'app' | 'busca';
   noscript?: boolean;
@@ -23,12 +25,9 @@ const carregar =
   !searchParams.has('email') &&
   !pathname.startsWith('/p/') &&
   !pathname.startsWith('/print/');
-const id = container === 'busca' ? 'GTM-MW2LK75W' : 'GTM-MXR2K7FR';
-const snippet = `(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
-new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
-j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
-'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
-})(window,document,'script','dataLayer','${id}');`;
+const id = container === 'busca' ? GTM_IDS.busca : GTM_IDS.app;
+// O texto do snippet vem de lib/csp-politica.mjs: a CSP autoriza este script pelo hash do texto exato.
+const snippet = snippetGtm(id);
 ---
 
 {carregar && (noscript ? (

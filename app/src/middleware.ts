@@ -9,6 +9,7 @@ import { inicioDoPlano, recursoDaRota } from './lib/planos/rotas';
 import { PAGINA_ESCOLHA_PLANO, deveEscolherPlano, verificarTrialVencido } from './server/planos';
 import { iniciarAgendador } from './server/agendador';
 import { buscaUrl } from './lib/busca/url';
+import { aplicarCsp } from './lib/csp';
 
 // Agendador do app (trials): um por processo, iniciado junto com o middleware
 iniciarAgendador();
@@ -51,13 +52,17 @@ function comCabecalhos(response: Response, pathname: string): Response {
   };
   if (!pathname.startsWith('/f/')) cabecalhos['X-Frame-Options'] = 'SAMEORIGIN';
   if (import.meta.env.PROD) cabecalhos['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains';
+  // Content-Security-Policy das páginas HTML (lib/csp.ts): travas sempre; a política de scripts relata ou bloqueia
+  const embutivel = pathname.startsWith('/f/');
   try {
     for (const [k, v] of Object.entries(cabecalhos)) if (!response.headers.has(k)) response.headers.set(k, v);
+    aplicarCsp(response.headers, 'banket', { embutivel });
     return response;
   } catch {
     // Headers imutáveis (ex.: Response.redirect): copia a resposta
     const copia = new Response(response.body, response);
     for (const [k, v] of Object.entries(cabecalhos)) copia.headers.set(k, v);
+    aplicarCsp(copia.headers, 'banket', { embutivel });
     return copia;
   }
 }

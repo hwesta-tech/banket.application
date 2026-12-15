@@ -25,6 +25,8 @@ services:
       - BUSCA_URL=${BUSCA_URL:?defina BUSCA_URL em app/.env}
       - BUSCA_RANKING_PESOS=${BUSCA_RANKING_PESOS:-}
       - BUSCA_RANKING_REGRAS=${BUSCA_RANKING_REGRAS:-}
+      # Content-Security-Policy (app/src/lib/csp.ts): relato = só avisa o Manager; bloqueio = passa a valer
+      - CSP_MODO=${BUSCA_CSP_MODO:-relato}
       - UPLOAD_DIR=/data/uploads
     volumes:
       - uploads:/data/uploads:ro

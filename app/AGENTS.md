@@ -695,6 +695,10 @@ métricas, pedidos e opções de cardápio dos clientes (usuários `contato@<buf
   200 (sessão válida), 401 (sem sessão) ou 403 (empresa suspensa). É o `auth_request` do Nginx para `/ajuda/`.
 - Cabeçalhos: `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options: SAMEORIGIN`
   (exceto `/f/*`, que pode ser incorporado no site do buffet), HSTS em produção.
+- **Content-Security-Policy** (15/12/2026; `lib/csp.ts` + `lib/csp-politica.mjs`, detalhes em INTEGRACAO_HWESTA.md):
+  travas que bloqueiam (`frame-ancestors`, `base-uri`, `object-src`) e a política de scripts montada pelo Astro
+  (`security.csp`), em modo relato até `CSP_MODO=bloqueio`. Script novo: `<script>` comum (vira arquivo), nunca
+  `is:inline` nem `onclick=`; domínio externo novo no navegador entra em `csp-politica.mjs` antes do deploy.
 - CSRF: `security.checkOrigin` do Astro; `allowedDomains` confia no `X-Forwarded-*` só para `app.banket.com.br` e localhost.
 
 ### Papéis
