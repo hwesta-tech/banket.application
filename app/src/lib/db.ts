@@ -105,11 +105,15 @@ export function withLeituraPublica<T>(fn: (db: Db) => Promise<T>): Promise<T> {
 
 /**
  * Grava um contador da vitrine sem esperar (a página nunca depende dele). Com o pool de métricas ocupado e fila
- * grande, descarta: perder uma contagem é melhor que acumular conexões sob robôs.
+ * grande, descarta: perder uma contagem é melhor que acumular conexões sob robôs. `aoGravar` recebe o resultado
+ * (ex.: RETURNING) quando a gravação dá certo.
  */
-export function gravarMetrica(text: string, params: unknown[]): void {
+export function gravarMetrica(text: string, params: unknown[], aoGravar?: (r: pg.QueryResult) => void): void {
   if (metricasPool.waitingCount > 50) return;
-  metricasPool.query(text, params).catch((err) => console.error('[busca] métrica:', err.message));
+  metricasPool
+    .query(text, params)
+    .then((r) => aoGravar?.(r))
+    .catch((err) => console.error('[busca] métrica:', err.message));
 }
 
 /**

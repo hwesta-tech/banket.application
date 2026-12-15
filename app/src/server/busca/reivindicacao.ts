@@ -21,6 +21,8 @@ import { emailLayout } from '../emails';
 import { sincronizarPrivacidade } from './privacidade';
 import { sincronizarConversao } from './conversao';
 import type { SessionUser } from '../../lib/auth';
+import { avisarJornada } from '../../lib/hwesta/jornadas';
+import { avisarContaAtivada, contatoJornada, primeiroNome } from '../jornadas';
 
 export type AcaoReivindicacao = 'assumir' | 'remover';
 export type StatusReivindicacao = 'pendente' | 'aprovada' | 'concluida' | 'recusada';
@@ -232,7 +234,7 @@ export async function aprovarAssumir(id: string, emailDestino: string, observaca
   const email = emailDestino.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw new UserError('Informe o e-mail conferido que vai receber o link.');
   const token = generateToken();
-  const nome = await withSystem(async (db) => {
+  const pedido = await withSystem(async (db) => {
     const r = await travarPedido(db, id, 'assumir');
     await db.query(`UPDATE auth_tokens SET usado_em = now() WHERE tipo = 'reivindicacao' AND usado_em IS NULL AND payload->>'reivindicacao_id' = $1`, [id]);
     await db.query(
@@ -245,8 +247,19 @@ export async function aprovarAssumir(id: string, emailDestino: string, observaca
               analisado_por = $4, analisado_em = now() WHERE id = $1`,
       [id, email, observacao, equipeId]
     );
-    return r.buffet_nome;
+    return r;
   });
+  const nome = pedido.buffet_nome;
+  const link = appUrl(`/auth/reivindicar?token=${token}`);
+  // Depois do commit: jornada auth.password_setup_requested; o e-mail próprio sai se o modo não for 'live'
+  const contato = contatoJornada({ nome: pedido.nome, email });
+  const modo = await avisarJornada('auth.password_setup_requested', {
+    account_id: pedido.tenant_id,
+    contact: contato,
+    recipients: [contato],
+    data: { primeiro_nome: primeiroNome(pedido.nome), nome_conta: nome, link_definir_senha: link, validade_link_horas: VALIDADE_HORAS },
+  });
+  if (modo === 'live') return;
   const { html, text } = emailLayout({
     titulo: `Pronto: o perfil do ${nome} é seu`,
     paragrafos: [
@@ -254,7 +267,7 @@ export async function aprovarAssumir(id: string, emailDestino: string, observaca
       'Depois de entrar, complete o perfil com fotos, tipos de evento, serviços, capacidade e região de atendimento. Perfis completos aparecem melhor nas buscas e ajudam o cliente a escolher.',
       `O link vale por ${VALIDADE_HORAS} horas.`,
     ],
-    cta: { texto: 'Criar meu acesso e assumir o perfil', url: appUrl(`/auth/reivindicar?token=${token}`) },
+    cta: { texto: 'Criar meu acesso e assumir o perfil', url: link },
     rodape: 'Você recebeu este e-mail porque pediu para assumir este perfil no Banket Busca.',
   });
   await sendMail({ to: email, subject: `Assuma o perfil do ${nome} no Banket Busca`, html, text });
@@ -408,5 +421,7 @@ export async function assumirPerfil(token: string, dados: { nome?: string; senha
   });
   invalidateTenant(user.tenantId);
   invalidarPlano(user.tenantId);
+  // Depois do commit: jornada account.activated (sem e-mail próprio)
+  await avisarContaAtivada(user.tenantId, user);
   return user;
 }

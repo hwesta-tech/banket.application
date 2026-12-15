@@ -101,7 +101,7 @@ async function autorizar(context: APIContext, next: MiddlewareNext): Promise<Res
     return context.redirect(`/auth/login${destino}`);
   }
   context.locals.user = user;
-  registrarAcesso(user.id, user.tenantId);
+  registrarAcesso(user.id, user.tenantId, new Date(), { nome: user.nome, email: user.email, role: user.role });
 
   const suspensa = membership?.tenantStatus !== 'active';
   if (suspensa && !LIBERADAS_SUSPENSA.has(pathname)) {

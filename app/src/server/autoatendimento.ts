@@ -13,6 +13,9 @@ import { appUrl, sendMail } from '../lib/mail';
 import { emailLayout } from './emails';
 import { urlArea } from '../lib/busca/url';
 import { cadastroInicial } from './planos';
+import { avisarJornada, type ModoJornada } from '../lib/hwesta/jornadas';
+import { avisarContaAtivada, contatoJornada, primeiroNome } from './jornadas';
+import { dataHora } from '../lib/datas';
 
 /** De onde veio o cadastro: pelo site (teste do plano Profissional) ou pela vitrine do Banket Busca (plano gratuito). */
 export type OrigemCadastro = 'site' | 'busca';
@@ -67,6 +70,44 @@ async function consumirToken(db: Db, tipo: TipoToken, token: string | null) {
   return rows[0] ?? null;
 }
 
+/** Link de confirmação do e-mail (vale 24 h). */
+const linkVerificacao = (token: string, origem: OrigemCadastro) => (origem === 'busca' ? urlArea : appUrl)(`/auth/verificar?token=${token}`);
+
+/**
+ * Jornada da confirmação do e-mail (account.created ou manual.signup_confirmation_resend), depois do commit. Ainda não
+ * há empresa: o evento vai sem account_id e o contato é a pessoa. Devolve o modo: o e-mail próprio sai se não for 'live'.
+ */
+function jornadaConfirmacao(
+  evento: 'account.created' | 'manual.signup_confirmation_resend',
+  usuario: { id: string; nome: string; email: string },
+  token: string,
+  origem: OrigemCadastro
+): Promise<ModoJornada> {
+  const contato = contatoJornada(usuario);
+  const link = linkVerificacao(token, origem);
+  // link_reenvio_confirmacao: o próprio link de confirmação (vencido, a tela dele oferece um novo)
+  const data = {
+    primeiro_nome: primeiroNome(usuario.nome),
+    link_ativacao: link,
+    validade_link_horas: 24,
+    link_reenvio_confirmacao: link,
+    link_cadastro: urlArea(origem === 'busca' ? '/auth/cadastro?plano=busca' : '/auth/cadastro'),
+  };
+  return evento === 'manual.signup_confirmation_resend'
+    ? avisarJornada(evento, { recipient: contato, data, actor: { name: 'Autoatendimento (tela "Confirme seu e-mail")' } })
+    : avisarJornada(evento, { contact: contato, recipients: [contato], data });
+}
+
+/** auth.password_changed (senha trocada em Minha conta ou redefinida pelo link), depois do commit. Sem e-mail próprio. */
+export async function avisarSenhaAlterada(usuario: { id: string; nome: string; email: string }): Promise<void> {
+  const contato = contatoJornada(usuario);
+  await avisarJornada('auth.password_changed', {
+    contact: contato,
+    recipients: [contato],
+    data: { primeiro_nome: primeiroNome(usuario.nome), data_hora: dataHora(new Date()), link_seguranca: appUrl('/auth/recuperacao') },
+  });
+}
+
 async function enviarVerificacao(nome: string, email: string, token: string, origem: OrigemCadastro = 'site') {
   const { html, text } = emailLayout({
     titulo: 'Confirme seu e-mail',
@@ -75,7 +116,7 @@ async function enviarVerificacao(nome: string, email: string, token: string, ori
       'Falta pouco para começar a usar o Banket. Confirme seu e-mail para ativar a conta e cadastrar sua empresa.',
       'O link vale por 24 horas.',
     ],
-    cta: { texto: 'Confirmar e-mail', url: (origem === 'busca' ? urlArea : appUrl)(`/auth/verificar?token=${token}`) },
+    cta: { texto: 'Confirmar e-mail', url: linkVerificacao(token, origem) },
     rodape: 'Se você não criou uma conta no Banket, ignore este e-mail.',
   });
   await sendMail({ to: email, subject: 'Confirme seu e-mail no Banket', html, text });
@@ -99,14 +140,16 @@ export const cadastroSchema = z
   });
 
 export async function cadastrarConta(input: z.infer<typeof cadastroSchema>, origem: OrigemCadastro = 'site'): Promise<void> {
-  const { usuario, token } = await withSystem(async (db) => {
-    const { rows } = await db.query<{ id: string; verificado: boolean }>(
-      'SELECT id, email_verificado_em IS NOT NULL AS verificado FROM usuarios WHERE lower(email) = $1 FOR UPDATE',
+  type Pessoa = { id: string; nome: string; email: string };
+  const resultado = await withSystem<{ existente: Pessoa } | { usuario: Pessoa; token: string }>(async (db) => {
+    const { rows } = await db.query<{ id: string; nome: string; email: string; verificado: boolean }>(
+      'SELECT id, nome, email, email_verificado_em IS NOT NULL AS verificado FROM usuarios WHERE lower(email) = $1 FOR UPDATE',
       [input.email]
     );
     let id: string;
     if (rows[0]?.verificado) {
-      throw new UserError('Já existe uma conta com este e-mail. Faça login ou recupere sua senha.');
+      // Erro na tela (abaixo, depois da transação) e a jornada auth.signup_existing_email
+      return { existente: { id: rows[0].id, nome: rows[0].nome, email: rows[0].email } };
     } else if (rows[0]) {
       // Cadastro anterior nunca confirmado: os dados novos vão só no token desta confirmação (ver CadastroPendente).
       // Os links anteriores continuam valendo, cada um com a senha de quem fez aquele cadastro.
@@ -124,7 +167,19 @@ export async function cadastrarConta(input: z.infer<typeof cadastroSchema>, orig
     }
     return { usuario: { id, nome: input.nome, email: input.email }, token: await emitirToken(db, 'verificacao_email', id, input.email) };
   });
-  await enviarVerificacao(usuario.nome, usuario.email, token, origem);
+  if ('existente' in resultado) {
+    const contato = contatoJornada(resultado.existente);
+    await avisarJornada('auth.signup_existing_email', {
+      contact: contato,
+      recipients: [contato],
+      data: { primeiro_nome: primeiroNome(resultado.existente.nome), link_login: appUrl('/auth/login') },
+    });
+    throw new UserError('Já existe uma conta com este e-mail. Faça login ou recupere sua senha.');
+  }
+  const { usuario, token } = resultado;
+  if ((await jornadaConfirmacao('account.created', usuario, token, origem)) !== 'live') {
+    await enviarVerificacao(usuario.nome, usuario.email, token, origem);
+  }
 }
 
 /** Reenvia a confirmação. Não revela se o e-mail existe. */
@@ -146,7 +201,11 @@ export async function reenviarVerificacao(email: string): Promise<void> {
     const token = await emitirToken(db, 'verificacao_email', rows[0].id, rows[0].email, { payload, invalidarAnteriores: false });
     return { ...rows[0], nome: payload.nome ?? rows[0].nome, token };
   });
-  if (dados) await enviarVerificacao(dados.nome, dados.email, dados.token, origemCadastro(dados.origem_cadastro));
+  if (!dados) return;
+  const origem = origemCadastro(dados.origem_cadastro);
+  if ((await jornadaConfirmacao('manual.signup_confirmation_resend', dados, dados.token, origem)) !== 'live') {
+    await enviarVerificacao(dados.nome, dados.email, dados.token, origem);
+  }
 }
 
 /** Confirma o e-mail pelo link. Devolve o usuário para seguir ao onboarding (ou null se o link não vale). */
@@ -290,6 +349,13 @@ export function slugify(texto: string): string {
 export class DocumentoEmUso extends UserError {}
 
 export async function criarEmpresa(usuario: OnboardingUser, input: z.infer<typeof empresaNovaSchema>): Promise<SessionUser> {
+  const sessao = await criarEmpresaNoBanco(usuario, input);
+  // Depois do commit: jornada account.activated (sem e-mail próprio)
+  await avisarContaAtivada(sessao.tenantId, sessao);
+  return sessao;
+}
+
+async function criarEmpresaNoBanco(usuario: OnboardingUser, input: z.infer<typeof empresaNovaSchema>): Promise<SessionUser> {
   return withSystem(async (db) => {
     const { rows: u } = await db.query<{ nome: string; email: string; verificado: boolean; origem_cadastro: string }>(
       'SELECT nome, email, email_verificado_em IS NOT NULL AS verificado, origem_cadastro FROM usuarios WHERE id = $1 FOR UPDATE',
@@ -356,13 +422,21 @@ export async function solicitarRecuperacao(email: string): Promise<void> {
     return { ...rows[0], token: await emitirToken(db, 'reset_senha', rows[0].id, rows[0].email) };
   });
   if (!dados) return;
+  const linkReset = appUrl(`/auth/redefinir?token=${dados.token}`);
+  const contatoReset = contatoJornada(dados);
+  const modo = await avisarJornada('auth.password_reset_requested', {
+    contact: contatoReset,
+    recipients: [contatoReset],
+    data: { primeiro_nome: primeiroNome(dados.nome), link_reset_senha: linkReset, validade_link_min: 60 },
+  });
+  if (modo === 'live') return;
   const { html, text } = emailLayout({
     titulo: 'Redefinição de senha',
     paragrafos: [
       `Olá, ${dados.nome.split(' ')[0]}!`,
       'Recebemos um pedido para redefinir a senha da sua conta no Banket. O link vale por 1 hora.',
     ],
-    cta: { texto: 'Criar nova senha', url: appUrl(`/auth/redefinir?token=${dados.token}`) },
+    cta: { texto: 'Criar nova senha', url: linkReset },
     rodape: 'Se você não pediu a redefinição, ignore este e-mail: sua senha continua a mesma.',
   });
   await sendMail({ to: dados.email, subject: 'Redefinição de senha do Banket', html, text });
@@ -381,13 +455,13 @@ export async function tokenResetValido(token: string | null): Promise<string | n
 export async function redefinirSenha(token: string | null, senha: string, confirmacao: string): Promise<string> {
   const erro = validarSenha(senha, confirmacao);
   if (erro) throw new UserError(erro);
-  return withSystem(async (db) => {
+  const r = await withSystem(async (db) => {
     const t = await consumirToken(db, 'reset_senha', token);
     if (!t) throw new UserError('Este link é inválido ou expirou. Peça uma nova redefinição de senha.');
     // Quem recebeu o link comprovou o e-mail
-    await db.query(
+    const { rows: u } = await db.query<{ id: string; nome: string; email: string }>(
       `UPDATE usuarios SET senha_hash = crypt($2, gen_salt('bf')), email_verificado_em = COALESCE(email_verificado_em, now()),
-              sessoes_revogadas_em = now(), updated_at = now() WHERE id = $1`,
+              sessoes_revogadas_em = now(), updated_at = now() WHERE id = $1 RETURNING id, nome, email`,
       [t.usuario_id, senha]
     );
     // Senha nova: as sessões abertas (inclusive a de quem pediu a recuperação por suspeita) caem
@@ -395,8 +469,11 @@ export async function redefinirSenha(token: string | null, senha: string, confir
     await db.query(`UPDATE auth_tokens SET usado_em = now() WHERE usuario_id = $1 AND tipo IN ('reset_senha', 'link_acesso') AND usado_em IS NULL`, [
       t.usuario_id,
     ]);
-    return t.email;
+    return { email: t.email, usuario: u[0] };
   });
+  // Depois do commit: jornada auth.password_changed (sem e-mail próprio)
+  if (r.usuario) await avisarSenhaAlterada(r.usuario);
+  return r.email;
 }
 
 /** Envia um link de acesso sem senha (só para contas confirmadas). Não revela se o e-mail existe. */
@@ -410,10 +487,18 @@ export async function solicitarLinkAcesso(email: string): Promise<void> {
     return { ...rows[0], token: await emitirToken(db, 'link_acesso', rows[0].id, rows[0].email) };
   });
   if (!dados) return;
+  const linkAcesso = appUrl(`/auth/entrar?token=${dados.token}`);
+  const contatoAcesso = contatoJornada(dados);
+  const modo = await avisarJornada('auth.magic_link_requested', {
+    contact: contatoAcesso,
+    recipients: [contatoAcesso],
+    data: { primeiro_nome: primeiroNome(dados.nome), link_acesso: linkAcesso, validade_link_min: 15 },
+  });
+  if (modo === 'live') return;
   const { html, text } = emailLayout({
     titulo: 'Seu link de acesso',
     paragrafos: [`Olá, ${dados.nome.split(' ')[0]}!`, 'Use o botão abaixo para entrar no Banket. O link vale por 15 minutos e só pode ser usado uma vez.'],
-    cta: { texto: 'Entrar no Banket', url: appUrl(`/auth/entrar?token=${dados.token}`) },
+    cta: { texto: 'Entrar no Banket', url: linkAcesso },
     rodape: 'Se você não pediu este link, ignore este e-mail.',
   });
   await sendMail({ to: dados.email, subject: 'Seu link de acesso ao Banket', html, text });

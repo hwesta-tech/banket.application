@@ -5,7 +5,7 @@ import { systemQuery } from '../lib/db';
 import { UserError, optionalText, requiredText } from '../lib/forms';
 import { validarSenha } from '../lib/senha';
 import { invalidateMembership, invalidateUsuario } from '../lib/membership';
-import { invalidarEmpresas } from './autoatendimento';
+import { avisarSenhaAlterada, invalidarEmpresas } from './autoatendimento';
 
 export const perfilSchema = z.object({
   // Sem exigir sobrenome: contas antigas com um só nome poderiam travar nesta tela
@@ -45,9 +45,12 @@ export async function trocarSenha(usuarioId: string, senhaAtual: string, nova: s
   );
   if (!rows[0]?.confere) throw new UserError('A senha atual não confere.', 'senha_atual');
   // Derruba as outras sessões; quem trocou recebe um cookie novo (conta.astro)
-  await systemQuery(`UPDATE usuarios SET senha_hash = crypt($2, gen_salt('bf')), sessoes_revogadas_em = now(), updated_at = now() WHERE id = $1`, [
-    usuarioId,
-    nova,
-  ]);
+  const { rows: u } = await systemQuery<{ id: string; nome: string; email: string }>(
+    `UPDATE usuarios SET senha_hash = crypt($2, gen_salt('bf')), sessoes_revogadas_em = now(), updated_at = now() WHERE id = $1
+     RETURNING id, nome, email`,
+    [usuarioId, nova]
+  );
   invalidateUsuario(usuarioId);
+  // Jornada auth.password_changed (sem e-mail próprio); a troca já foi gravada
+  if (u[0]) await avisarSenhaAlterada(u[0]);
 }

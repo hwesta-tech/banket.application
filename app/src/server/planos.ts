@@ -10,6 +10,8 @@ import { invalidateMembership, invalidateTenant } from '../lib/membership';
 import { appUrl, sendMail } from '../lib/mail';
 import { ErroPlano, entitlements, invalidar, nivelEm, podeUsarEm, type Entitlements } from '../lib/planos/gating';
 import { escolherExcedentes } from '../lib/planos/excedentes';
+import { inicioDoPlano } from '../lib/planos/rotas';
+import { avisarJornada } from '../lib/hwesta/jornadas';
 import { avisoDoDia, deveRebaixar, emSaoPaulo, fimDoTrial, recusaVigente, type AvisoTrial } from '../lib/planos/trial';
 import type { HwestaEntitlements } from '../lib/hwesta/types';
 import { emailLayout } from './emails';
@@ -243,6 +245,13 @@ export const PAGINA_ESCOLHA_PLANO = '/planos?teste=1';
 export const deveEscolherPlano = (ent: Entitlements | null): boolean =>
   Boolean(ent && ent.gratuito && ent.origemCadastro === 'site' && !ent.trialUsado && !ent.assinaturaViva);
 
+/**
+ * Página de entrada de um proprietário/administrador da empresa (mesma regra do middleware para `/` e `/dashboard`):
+ * escolha do plano do teste, Painel (com o recurso `propostas`) ou Banket Busca. Usada nos links das jornadas.
+ */
+export const destinoInicial = (ent: Entitlements | null): string =>
+  deveEscolherPlano(ent) ? PAGINA_ESCOLHA_PLANO : inicioDoPlano(podeUsarEm(ent, 'propostas'));
+
 /** Oferta de teste disponível? (plano gratuito, nunca testou e não recusou nos últimos 30 dias) */
 export function ofertaDeTrial(ent: Entitlements | null, agora = new Date()): 'disponivel' | 'recusada' | 'usada' | 'nao_se_aplica' {
   if (!ent || !ent.gratuito) return 'nao_se_aplica';
@@ -267,8 +276,53 @@ export async function iniciarTrial(db: Db, user: SessionUser, planoId: string): 
   );
   await trocarPlano(db, user.tenantId, plano.id, { motivo: 'trial_iniciado', origem: 'app', usuarioId: user.id, dados: { trial_ate: ate }, manterTrial: true });
   await registrarUpsell(db, user, 'trial_iniciado', null, { plano: plano.slug });
-  await depoisDoCommit(user.tenantId, `trial:${ate}:inicio`, db, () => enviarEmailTrial(user.tenantId, 'inicio', { planoNome: plano.nome, ate }));
+  // Jornada onboarding.trial_started e o e-mail próprio só depois do commit; o e-mail sai se o modo não for 'live'
+  await depoisDoCommit(user.tenantId, `trial:${ate}:inicio`, db, async () => {
+    if ((await avisarTrialIniciado(user.tenantId, user.id, plano.nome, ate)) !== 'live') {
+      await enviarEmailTrial(user.tenantId, 'inicio', { planoNome: plano.nome, ate });
+    }
+  });
   return { ate, plano };
+}
+
+/**
+ * Jornada onboarding.trial_started (depois do commit). Contato = o proprietário (quem iniciou, se for proprietário;
+ * senão o mais antigo), o mesmo e-mail do account.created/account.activated. Devolve o modo (falha = 'off').
+ */
+async function avisarTrialIniciado(tenantId: string, usuarioId: string, planoNome: string, ate: string): Promise<'off' | 'mirror' | 'live'> {
+  try {
+    const { rows } = await systemQuery<{ id: string; nome: string; email: string; empresa: string }>(
+      `SELECT u.id, u.nome, u.email, t.nome AS empresa
+         FROM tenant_usuarios tu JOIN usuarios u ON u.id = tu.usuario_id JOIN tenants t ON t.id = tu.tenant_id
+        WHERE tu.tenant_id = $1 AND tu.ativo AND tu.role = 'owner'
+        ORDER BY (u.id = $2) DESC, tu.created_at LIMIT 1`,
+      [tenantId, usuarioId]
+    );
+    const dono = rows[0];
+    if (!dono) return 'off';
+    const ent = await withSystem((db) => entitlements(tenantId, db));
+    const contato = { role: 'owner', name: dono.nome, email: dono.email, user_id: dono.id };
+    return await avisarJornada(
+      'onboarding.trial_started',
+      {
+        account_id: tenantId,
+        contact: contato,
+        recipients: [contato],
+        data: {
+          primeiro_nome: dono.nome.trim().split(/\s+/)[0],
+          nome_conta: dono.empresa,
+          nome_plano: planoNome,
+          data_fim_trial: dataBR(ate),
+          link_painel: appUrl(destinoInicial(ent)),
+          link_planos: appUrl('/configuracoes/financeiro'),
+        },
+      },
+      { id: `trial_started:${tenantId}:${ate}` }
+    );
+  } catch (err) {
+    console.error('[planos] jornada do início do teste:', (err as Error).message);
+    return 'off';
+  }
 }
 
 /** "Não tenho interesse no momento": a oferta some por 30 dias. */
