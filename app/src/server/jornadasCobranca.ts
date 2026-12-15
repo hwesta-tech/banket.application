@@ -85,6 +85,12 @@ export function montarPessoas(rows: Pessoa[]): { contato: ContatoJornada; recipi
   return { contato, recipients: [contato, ...rows.slice(1).map((p) => pessoa(p, false))], empresa: rows[0].empresa };
 }
 
+/** Proprietários e administradores da empresa (conexão de sistema); null sem proprietário com e-mail confirmado. */
+export async function pessoasDaEmpresa(tenantId: string) {
+  const { rows } = await systemQuery<Pessoa>(SQL_PESSOAS, [tenantId]);
+  return montarPessoas(rows);
+}
+
 /**
  * Avisa um evento de cobrança da empresa. `id` estável (o Manager e a fila não repetem o mesmo id). Os dados recebem
  * nome_conta e link_faturamento por padrão. Sem primeiro_nome: o aviso vai ao proprietário e aos administradores, e o
@@ -93,8 +99,7 @@ export function montarPessoas(rows: Pessoa[]): { contato: ContatoJornada; recipi
  */
 export async function avisarCobranca(evento: string, tenantId: string, id: string, dados: DadosJornada = {}): Promise<ModoJornada> {
   try {
-    const { rows } = await systemQuery<Pessoa>(SQL_PESSOAS, [tenantId]);
-    const pessoas = montarPessoas(rows);
+    const pessoas = await pessoasDaEmpresa(tenantId);
     if (!pessoas) return 'off';
     return await avisarJornada(
       evento,

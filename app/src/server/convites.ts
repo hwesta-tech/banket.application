@@ -4,6 +4,7 @@ import { normalizeRole, type SessionUser } from '../lib/auth';
 import { UserError } from '../lib/forms';
 import { validarSenha } from '../lib/senha';
 import { hashToken } from '../lib/tokens';
+import type { ConviteAceito } from './jornadasEquipe';
 
 export interface ConviteValido {
   email: string;
@@ -28,7 +29,7 @@ export async function buscarConvite(token: string | null): Promise<ConviteValido
 export async function aceitarConvite(
   token: string,
   dados: { nome?: string; senha: string; confirmacao?: string }
-): Promise<SessionUser> {
+): Promise<{ user: SessionUser; aviso: ConviteAceito }> {
   return withSystem(async (db) => {
     const { rows } = await db.query<{ id: string; email: string; tenant_id: string; payload: { role?: string } }>(
       `SELECT id, email, tenant_id, payload FROM auth_tokens
@@ -69,6 +70,15 @@ export async function aceitarConvite(
     );
     await db.query('UPDATE auth_tokens SET usado_em = now(), usuario_id = $1 WHERE id = $2', [usuario.id, convite.id]);
 
-    return { id: usuario.id, nome: usuario.nome, email: convite.email, tenantId: convite.tenant_id, role };
+    const { rows: empresa } = await db.query<{ nome: string }>('SELECT nome FROM tenants WHERE id = $1', [convite.tenant_id]);
+    const user: SessionUser = { id: usuario.id, nome: usuario.nome, email: convite.email, tenantId: convite.tenant_id, role };
+    // O aviso da jornada (team.invite_accepted) sai DEPOIS do COMMIT, por quem chama (avisarConviteAceito).
+    return {
+      user,
+      aviso: {
+        conviteId: convite.id, tenantId: convite.tenant_id, empresa: empresa[0]?.nome ?? '', usuarioId: usuario.id,
+        nome: usuario.nome, email: convite.email, role,
+      },
+    };
   });
 }

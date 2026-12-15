@@ -1,17 +1,16 @@
 // Gestão dos usuários da empresa: papéis, ativação e convites.
 import { z } from 'zod';
 import type { Db } from '../lib/db';
-import { ROLE_LABELS, type Role, type SessionUser } from '../lib/auth';
+import { type Role, type SessionUser } from '../lib/auth';
 import { exigirLimite } from '../lib/planos/gating';
 import { CONTAGEM_SQL } from './planos';
 import { UserError, checkbox, requiredText } from '../lib/forms';
-import { appUrl, sendMail } from '../lib/mail';
 import { invalidateMembership } from '../lib/membership';
 import { generateToken, hashToken } from '../lib/tokens';
 import type { PageParams } from '../lib/pagination';
-import { emailLayout } from './emails';
+import { CONVITE_VALIDADE_DIAS, avisoDaMudanca, avisoDaRemocao, type AvisoMembro, type ConviteFeito } from './jornadasEquipe';
 
-export const CONVITE_VALIDADE_DIAS = 7;
+export { CONVITE_VALIDADE_DIAS };
 
 const roleEnum = z.enum(['owner', 'admin', 'usuario'], { error: 'Selecione o papel do usuário.' });
 
@@ -82,8 +81,10 @@ export async function listarConvitesPendentes(db: Db): Promise<ConviteRow[]> {
 }
 
 async function carregarMembro(db: Db, usuarioId: string) {
-  const { rows } = await db.query<{ role: Role; ativo: boolean }>(
-    'SELECT role, ativo FROM tenant_usuarios WHERE usuario_id = $1',
+  const { rows } = await db.query<{ role: Role; ativo: boolean; nome: string; email: string; empresa: string }>(
+    `SELECT tu.role, tu.ativo, u.nome, lower(u.email) AS email, t.nome AS empresa
+       FROM tenant_usuarios tu JOIN usuarios u ON u.id = tu.usuario_id JOIN tenants t ON t.id = tu.tenant_id
+      WHERE tu.usuario_id = $1`,
     [usuarioId]
   );
   if (!rows[0]) throw new UserError('Usuário não encontrado.');
@@ -104,7 +105,8 @@ function exigirPermissaoSobre(actor: SessionUser, alvo: { role: Role }, novoRole
   }
 }
 
-export async function atualizarMembro(db: Db, actor: SessionUser, usuarioId: string, input: z.infer<typeof membroSchema>) {
+/** Devolve o aviso da jornada (papel alterado ou acesso desativado), para emitir depois do COMMIT. */
+export async function atualizarMembro(db: Db, actor: SessionUser, usuarioId: string, input: z.infer<typeof membroSchema>): Promise<AvisoMembro | null> {
   if (usuarioId === actor.id && (input.role !== actor.role || !input.ativo)) {
     throw new UserError('Você não pode alterar o próprio papel nem desativar a si mesmo.');
   }
@@ -117,9 +119,14 @@ export async function atualizarMembro(db: Db, actor: SessionUser, usuarioId: str
   if (input.ativo && !atual.ativo) await exigirUsuarios(db, actor.tenantId);
   await db.query('UPDATE tenant_usuarios SET role = $1, ativo = $2, bloqueado_plano_em = CASE WHEN $2 THEN NULL ELSE bloqueado_plano_em END WHERE usuario_id = $3', [input.role, input.ativo, usuarioId]);
   invalidateMembership(usuarioId, actor.tenantId);
+  return avisoDaMudanca(atual, { role: input.role, ativo: input.ativo }, {
+    tenantId: actor.tenantId, empresa: atual.empresa, ator: actor.nome,
+    pessoa: { id: usuarioId, nome: atual.nome, email: atual.email },
+  });
 }
 
-export async function removerMembro(db: Db, actor: SessionUser, usuarioId: string) {
+/** Devolve o aviso da jornada (acesso removido), para emitir depois do COMMIT. */
+export async function removerMembro(db: Db, actor: SessionUser, usuarioId: string): Promise<AvisoMembro> {
   if (usuarioId === actor.id) throw new UserError('Você não pode remover a si mesmo.');
   const atual = await carregarMembro(db, usuarioId);
   exigirPermissaoSobre(actor, atual);
@@ -127,24 +134,19 @@ export async function removerMembro(db: Db, actor: SessionUser, usuarioId: strin
   // Remove só o vínculo com a empresa: a conta pode pertencer a outras empresas.
   await db.query('DELETE FROM tenant_usuarios WHERE usuario_id = $1', [usuarioId]);
   invalidateMembership(usuarioId, actor.tenantId);
+  return avisoDaRemocao({ tenantId: actor.tenantId, empresa: atual.empresa, pessoa: { id: usuarioId, nome: atual.nome, email: atual.email } });
 }
 
-async function enviarEmailConvite(db: Db, email: string, nome: string, role: Role, token: string, remetente: string) {
+async function nomeDaEmpresa(db: Db): Promise<string> {
   const { rows } = await db.query<{ nome: string }>('SELECT nome FROM tenants');
-  const empresa = rows[0]?.nome ?? 'sua empresa';
-  const { html, text } = emailLayout({
-    titulo: `Você foi convidado para o Banket`,
-    paragrafos: [
-      `Olá, ${nome}!`,
-      `${remetente} convidou você para acessar a ${empresa} no Banket como ${ROLE_LABELS[role].toLowerCase()}.`,
-      `O convite é válido por ${CONVITE_VALIDADE_DIAS} dias.`,
-    ],
-    cta: { texto: 'Aceitar convite', url: appUrl(`/auth/cadastro-convidado?token=${token}`) },
-  });
-  await sendMail({ to: email, subject: `Convite para ${empresa} no Banket`, html, text });
+  return rows[0]?.nome ?? 'sua empresa';
 }
 
-export async function convidarUsuario(db: Db, actor: SessionUser, input: z.infer<typeof conviteSchema>) {
+/**
+ * Grava o convite e devolve o que enviarConvite (server/jornadasEquipe.ts) manda DEPOIS do COMMIT: o evento da jornada
+ * e, fora de 'live', o e-mail próprio.
+ */
+export async function convidarUsuario(db: Db, actor: SessionUser, input: z.infer<typeof conviteSchema>): Promise<ConviteFeito> {
   if (!papeisAtribuiveis(actor).includes(input.role)) {
     throw new UserError('Apenas proprietários podem convidar outros proprietários.');
   }
@@ -158,27 +160,35 @@ export async function convidarUsuario(db: Db, actor: SessionUser, input: z.infer
   const token = generateToken();
   // Substitui um convite pendente anterior para o mesmo e-mail
   await db.query(`DELETE FROM auth_tokens WHERE tipo = 'convite' AND usado_em IS NULL AND lower(email) = $1`, [input.email]);
-  await db.query(
+  const { rows } = await db.query<{ id: string }>(
     `INSERT INTO auth_tokens (tipo, token_hash, email, tenant_id, payload, expira_em, criado_por)
-     VALUES ('convite', $1, $2, app_tenant_id(), $3, now() + ($4 || ' days')::interval, $5)`,
+     VALUES ('convite', $1, $2, app_tenant_id(), $3, now() + ($4 || ' days')::interval, $5)
+     RETURNING id`,
     [hashToken(token), input.email, { nome: input.nome, role: input.role }, CONVITE_VALIDADE_DIAS, actor.id]
   );
-  await enviarEmailConvite(db, input.email, input.nome, input.role, token, actor.nome);
+  return {
+    conviteId: rows[0].id, tenantId: actor.tenantId, empresa: await nomeDaEmpresa(db), email: input.email, nome: input.nome,
+    role: input.role, token, remetente: actor.nome, reenvio: false,
+  };
 }
 
 // Convite de proprietário é assunto de proprietário: admin não reenvia nem cancela (como não convida nem altera owners)
 const SO_OWNER_MEXE_EM_OWNER = `($4 = 'owner' OR payload->>'role' IS DISTINCT FROM 'owner')`;
 
-export async function reenviarConvite(db: Db, actor: SessionUser, conviteId: string) {
+export async function reenviarConvite(db: Db, actor: SessionUser, conviteId: string): Promise<ConviteFeito> {
   const token = generateToken();
-  const { rows } = await db.query<{ email: string; nome: string; role: Role }>(
+  const { rows } = await db.query<{ id: string; email: string; nome: string; role: Role }>(
     `UPDATE auth_tokens SET token_hash = $1, expira_em = now() + ($2 || ' days')::interval
       WHERE id = $3 AND tipo = 'convite' AND usado_em IS NULL AND ${SO_OWNER_MEXE_EM_OWNER}
-      RETURNING email, payload->>'nome' AS nome, payload->>'role' AS role`,
+      RETURNING id, email, payload->>'nome' AS nome, payload->>'role' AS role`,
     [hashToken(token), CONVITE_VALIDADE_DIAS, conviteId, actor.role]
   );
   if (!rows[0]) throw new UserError('Convite não encontrado.');
-  await enviarEmailConvite(db, rows[0].email, rows[0].nome, rows[0].role, token, actor.nome);
+  const c = rows[0];
+  return {
+    conviteId: c.id, tenantId: actor.tenantId, empresa: await nomeDaEmpresa(db), email: c.email, nome: c.nome ?? '',
+    role: c.role ?? 'usuario', token, remetente: actor.nome, reenvio: true,
+  };
 }
 
 export async function cancelarConvite(db: Db, actor: SessionUser, conviteId: string) {

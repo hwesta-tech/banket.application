@@ -10,6 +10,7 @@ import { userMessage } from '../../lib/forms';
 import { REGRA_SENHA } from '../../lib/senha';
 import { aceitarConvite, buscarConvite } from '../../server/convites';
 import { invalidarEmpresas } from '../../server/autoatendimento';
+import { avisarConviteAceito } from '../../server/jornadasEquipe';
 
 const token = Astro.url.searchParams.get('token');
 let errorMessage = '';
@@ -22,13 +23,14 @@ if (Astro.request.method === 'POST' && token) {
     if (!data.get('termos') && !data.get('conta_existente')) {
       throw new Error('termos');
     }
-    const user = await aceitarConvite(token, {
+    const { user, aviso } = await aceitarConvite(token, {
       nome: nomeDigitado,
       senha: data.get('senha')?.toString() ?? '',
       confirmacao: data.get('confirma_senha')?.toString(),
     });
     invalidateMembership(user.id, user.tenantId);
     invalidarEmpresas(user.id);
+    void avisarConviteAceito(aviso);
     setSessionCookie(Astro.cookies, await signSession(user));
     setFlash(Astro.cookies, 'success', `Bem-vindo(a) ao Banket, ${user.nome.split(' ')[0]}!`);
     return Astro.redirect('/dashboard');

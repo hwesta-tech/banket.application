@@ -726,6 +726,10 @@ um owner ativo; remover um membro apaga só o vínculo (a conta pode pertencer a
 5. **Recuperação de senha** (`/auth/recuperacao` → `/auth/redefinir`, 1 h) e **link de acesso sem senha**
    (`/auth/link-acesso` → `/auth/entrar`, 15 min). Nenhum desses fluxos revela se o e-mail existe.
 6. **Convite** (Configurações › Usuários): token de 7 dias; aceite em `/auth/cadastro-convidado` (`server/convites.ts`).
+   Convite, reenvio, aceite, troca de papel, desativação e remoção viram eventos das Jornadas do Manager
+   (`server/jornadasEquipe.ts`, migration 071: `team.invite_sent`, `manual.user_invite_resend`, `team.invite_accepted`,
+   `team.role_updated`, `team.member_suspended`, `team.member_removed`), emitidos depois do COMMIT; o e-mail próprio do
+   convite só sai com o evento fora de `live`.
 7. **Login com o Google** (`/auth/google` → consentimento → `/auth/google/callback`; `lib/google.ts`, `server/googleConta.ts`):
    só aparece com `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`. O `state` é um JWT de 10 min (`google-oauth:` + `JWT_SECRET`)
    com um nonce que também vai no cookie `banket_google_nonce` (evita login CSRF). O consentimento já pede o escopo

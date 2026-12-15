@@ -24,6 +24,7 @@ import {
   reenviarConvite,
   removerMembro,
 } from '../../server/usuarios';
+import { avisarMembro, enviarConvite, type AvisoMembro, type ConviteFeito } from '../../server/jornadasEquipe';
 
 const actor = Astro.locals.user;
 const { tenantId } = actor;
@@ -31,28 +32,29 @@ const { tenantId } = actor;
 if (Astro.request.method === 'POST') {
   return handleFormPost(Astro, async (data) => {
     const id = formId(data);
-    return withTenant(tenantId, async (db) => {
+    // Os avisos das jornadas (e o e-mail do convite fora de 'live') saem depois do COMMIT.
+    const r = await withTenant(tenantId, async (db): Promise<{ msg: string; convite?: ConviteFeito; aviso?: AvisoMembro | null }> => {
       if (data._form === 'convite') {
         if (data._action === 'reenviar' && id) {
-          await reenviarConvite(db, actor, id);
-          return 'Convite reenviado.';
+          return { msg: 'Convite reenviado.', convite: await reenviarConvite(db, actor, id) };
         }
         if (data._action === 'cancelar' && id) {
           await cancelarConvite(db, actor, id);
-          return 'Convite cancelado.';
+          return { msg: 'Convite cancelado.' };
         }
         const input = conviteSchema.parse(data);
-        await convidarUsuario(db, actor, input);
-        return `Convite enviado para ${input.email}.`;
+        return { msg: `Convite enviado para ${input.email}.`, convite: await convidarUsuario(db, actor, input) };
       }
-      if (!id) return '';
+      if (!id) return { msg: '' };
       if (data._action === 'delete') {
-        await removerMembro(db, actor, id);
-        return 'Acesso do usuário removido.';
+        return { msg: 'Acesso do usuário removido.', aviso: await removerMembro(db, actor, id) };
       }
-      await atualizarMembro(db, actor, id, membroSchema.parse(data));
-      return 'Usuário atualizado.';
+      return { msg: 'Usuário atualizado.', aviso: await atualizarMembro(db, actor, id, membroSchema.parse(data)) };
     });
+    // O convite espera o envio (o e-mail próprio, fora de 'live', precisa sair antes da resposta); o aviso não.
+    if (r.convite) await enviarConvite(r.convite);
+    if (r.aviso) void avisarMembro(r.aviso);
+    return r.msg;
   });
 }
 
