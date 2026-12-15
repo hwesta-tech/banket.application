@@ -67,6 +67,20 @@ describe('convite', () => {
     sendMail.mockRejectedValueOnce(new Error('Falha ao enviar e-mail (500)'));
     await expect(e.enviarConvite(convite())).rejects.toThrow(/Reenviar convite/);
   });
+
+  it('cancelado: team.invite_cancelled só com o id do convite (encerra o lembrete, sem mensagem)', () => {
+    expect(e.avisoDoCancelamento({ conviteId: 'cv1', tenantId: 't1', nome: 'Ana Souza', email: 'ana@buffet.com.br' })).toEqual({
+      evento: 'team.invite_cancelled', tenantId: 't1', pessoa: { nome: 'Ana Souza', email: 'ana@buffet.com.br' }, dados: { id_convidado: 'cv1' },
+    });
+  });
+
+  it('convite novo que substitui um pendente: cancela o antigo antes de enviar o novo', async () => {
+    avisarJornada.mockResolvedValue('live');
+    await e.enviarConvite(convite({ conviteId: 'cv2', substituidos: ['cv1'] }));
+    expect(avisarJornada.mock.calls.map((c) => c[0])).toEqual(['team.invite_cancelled', 'team.invite_sent']);
+    expect(avisarJornada.mock.calls[0][1]).toMatchObject({ account_id: 't1', contact: { email: 'ana@buffet.com.br' }, data: { id_convidado: 'cv1' } });
+    expect(avisarJornada.mock.calls[1][1].data.id_convidado).toBe('cv2');
+  });
 });
 
 describe('convite aceito', () => {

@@ -39,8 +39,7 @@ if (Astro.request.method === 'POST') {
           return { msg: 'Convite reenviado.', convite: await reenviarConvite(db, actor, id) };
         }
         if (data._action === 'cancelar' && id) {
-          await cancelarConvite(db, actor, id);
-          return { msg: 'Convite cancelado.' };
+          return { msg: 'Convite cancelado.', aviso: await cancelarConvite(db, actor, id) };
         }
         const input = conviteSchema.parse(data);
         return { msg: `Convite enviado para ${input.email}.`, convite: await convidarUsuario(db, actor, input) };

@@ -8,7 +8,7 @@ import { UserError, checkbox, requiredText } from '../lib/forms';
 import { invalidateMembership } from '../lib/membership';
 import { generateToken, hashToken } from '../lib/tokens';
 import type { PageParams } from '../lib/pagination';
-import { CONVITE_VALIDADE_DIAS, avisoDaMudanca, avisoDaRemocao, type AvisoMembro, type ConviteFeito } from './jornadasEquipe';
+import { CONVITE_VALIDADE_DIAS, avisoDaMudanca, avisoDaRemocao, avisoDoCancelamento, type AvisoMembro, type ConviteFeito } from './jornadasEquipe';
 
 export { CONVITE_VALIDADE_DIAS };
 
@@ -158,8 +158,10 @@ export async function convidarUsuario(db: Db, actor: SessionUser, input: z.infer
   await exigirUsuarios(db, actor.tenantId);
 
   const token = generateToken();
-  // Substitui um convite pendente anterior para o mesmo e-mail
-  await db.query(`DELETE FROM auth_tokens WHERE tipo = 'convite' AND usado_em IS NULL AND lower(email) = $1`, [input.email]);
+  // Substitui um convite pendente anterior para o mesmo e-mail (o lembrete dele é encerrado em enviarConvite)
+  const { rows: antigos } = await db.query<{ id: string }>(
+    `DELETE FROM auth_tokens WHERE tipo = 'convite' AND usado_em IS NULL AND lower(email) = $1 RETURNING id`, [input.email]
+  );
   const { rows } = await db.query<{ id: string }>(
     `INSERT INTO auth_tokens (tipo, token_hash, email, tenant_id, payload, expira_em, criado_por)
      VALUES ('convite', $1, $2, app_tenant_id(), $3, now() + ($4 || ' days')::interval, $5)
@@ -168,7 +170,7 @@ export async function convidarUsuario(db: Db, actor: SessionUser, input: z.infer
   );
   return {
     conviteId: rows[0].id, tenantId: actor.tenantId, empresa: await nomeDaEmpresa(db), email: input.email, nome: input.nome,
-    role: input.role, token, remetente: actor.nome, reenvio: false,
+    role: input.role, token, remetente: actor.nome, reenvio: false, substituidos: antigos.map((a) => a.id),
   };
 }
 
@@ -191,12 +193,15 @@ export async function reenviarConvite(db: Db, actor: SessionUser, conviteId: str
   };
 }
 
-export async function cancelarConvite(db: Db, actor: SessionUser, conviteId: string) {
-  const res = await db.query(
-    `DELETE FROM auth_tokens WHERE id = $1 AND tipo = 'convite' AND usado_em IS NULL AND ($2 = 'owner' OR payload->>'role' IS DISTINCT FROM 'owner')`,
+/** Apaga o convite pendente e devolve o aviso que encerra o lembrete dele (quem chama emite depois do COMMIT). */
+export async function cancelarConvite(db: Db, actor: SessionUser, conviteId: string): Promise<AvisoMembro> {
+  const { rows } = await db.query<{ id: string; email: string; nome: string | null }>(
+    `DELETE FROM auth_tokens WHERE id = $1 AND tipo = 'convite' AND usado_em IS NULL AND ($2 = 'owner' OR payload->>'role' IS DISTINCT FROM 'owner')
+     RETURNING id, email, payload->>'nome' AS nome`,
     [conviteId, actor.role]
   );
-  if (!res.rowCount) throw new UserError('Convite não encontrado.');
+  if (!rows[0]) throw new UserError('Convite não encontrado.');
+  return avisoDoCancelamento({ conviteId: rows[0].id, tenantId: actor.tenantId, nome: rows[0].nome ?? '', email: rows[0].email });
 }
 
 /** Limite de usuários do plano: vínculos ativos + convites pendentes. */

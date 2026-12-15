@@ -7,6 +7,8 @@
 //   papel alterado         team.role_updated            membro ativo cujo papel mudou
 //   acesso desativado      team.member_suspended
 //   acesso removido        team.member_removed
+//   convite cancelado      team.invite_cancelled        cancelado ou substituído por um convite novo ao mesmo e-mail:
+//                                                       só encerra o lembrete no Manager, sem mensagem
 //
 // As funções de server/usuarios.ts e server/convites.ts devolvem o aviso; quem chama o emite DEPOIS do COMMIT. O
 // e-mail próprio do convite só sai quando o evento não está em 'live' (a pessoa nunca fica sem o link). Os demais
@@ -34,6 +36,8 @@ export interface ConviteFeito {
   token: string;
   remetente: string;
   reenvio: boolean;
+  /** Convites pendentes ao mesmo e-mail apagados por este (convite novo): o lembrete deles é encerrado. */
+  substituidos?: string[];
 }
 
 /** Convite aceito (aceitarConvite). */
@@ -49,9 +53,9 @@ export interface ConviteAceito {
 
 /** Mudança de acesso de um membro (atualizarMembro / removerMembro). */
 export interface AvisoMembro {
-  evento: 'team.role_updated' | 'team.member_suspended' | 'team.member_removed';
+  evento: 'team.role_updated' | 'team.member_suspended' | 'team.member_removed' | 'team.invite_cancelled';
   tenantId: string;
-  pessoa: { id: string; nome: string; email: string };
+  pessoa: { id?: string; nome: string; email: string };
   dados: DadosJornada;
 }
 
@@ -88,8 +92,18 @@ async function emailDoConvite(c: ConviteFeito) {
   await sendMail({ to: c.email, subject: `Convite para ${c.empresa} no Banket`, html, text });
 }
 
+/**
+ * Convite cancelado ou substituído (puro). Sem mensagem: o evento só tira o convidado do lembrete do Manager, que
+ * casa pelo id_convidado e, sem ele, mandaria o link que deixou de valer.
+ */
+export function avisoDoCancelamento(c: { conviteId: string; tenantId: string; nome: string; email: string }): AvisoMembro {
+  return { evento: 'team.invite_cancelled', tenantId: c.tenantId, pessoa: { nome: c.nome, email: c.email }, dados: { id_convidado: c.conviteId } };
+}
+
 /** Convite novo ou reenviado: evento e, fora de 'live', o e-mail próprio. */
 export async function enviarConvite(c: ConviteFeito): Promise<ModoJornada> {
+  // Convite anterior ao mesmo e-mail, apagado pelo novo: encerra o lembrete dele antes de começar o do novo.
+  for (const id of c.substituidos ?? []) await avisarMembro(avisoDoCancelamento({ conviteId: id, tenantId: c.tenantId, nome: c.nome, email: c.email }));
   const { evento, corpo } = eventoDoConvite(c);
   // Um evento por envio (o link muda a cada reenvio). Nada do token no id: o id fica guardado na fila.
   const modo = await avisarJornada(evento, corpo, { id: `${evento}:${c.conviteId}:${Date.now()}` });
