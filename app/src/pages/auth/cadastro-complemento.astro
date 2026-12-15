@@ -6,7 +6,9 @@ import Icon from '../../components/ui/Icon.astro';
 import { ONBOARDING_COOKIE, clearOnboardingCookie, setSessionCookie, signSession, verifyOnboarding } from '../../lib/auth';
 import { setFlash } from '../../lib/flash';
 import { formToObject, userMessage } from '../../lib/forms';
-import { criarEmpresa, empresaNovaSchema } from '../../server/autoatendimento';
+import { DocumentoEmUso, criarEmpresa, empresaNovaSchema } from '../../server/autoatendimento';
+import { avaliarCadastro, registrarBloqueio } from '../../lib/hwesta/cadastro';
+import { ipDaRequisicao } from '../../lib/rateLimit';
 
 // Cadastro complementar (frame "Login - Cadastro Complemento"): dados da empresa → cria o tenant com os padrões.
 const usuario = await verifyOnboarding(Astro.cookies.get(ONBOARDING_COOKIE)?.value);
@@ -19,13 +21,26 @@ const RASCUNHO = 'banket_onboarding_rascunho';
 
 if (Astro.request.method === 'POST') {
   const data = formToObject(await Astro.request.formData());
+  // Para o Hwesta Manager (lib/hwesta/cadastro.ts): quem está concluindo o cadastro e de onde.
+  const origemDoPedido = {
+    etapa: 'ativacao' as const,
+    email: usuario.email,
+    nome: usuario.nome,
+    telefone: String(data.celular ?? ''),
+    documento: String((data.tipo_pessoa === 'PJ' ? data.cnpj : data.cpf) ?? ''),
+    ip: ipDaRequisicao(Astro.request, Astro.clientAddress),
+    userAgent: Astro.request.headers.get('user-agent'),
+  };
   try {
     const sessao = await criarEmpresa(usuario, empresaNovaSchema.parse(data));
+    // Sinais de risco de quem concluiu (telefone repetido, navegador de script): só aviso, sem esperar a resposta.
+    void avaliarCadastro(origemDoPedido).catch(() => {});
     clearOnboardingCookie(Astro.cookies);
     Astro.cookies.delete(RASCUNHO, { path: '/auth' });
     setSessionCookie(Astro.cookies, await signSession(sessao));
     return Astro.redirect('/dashboard');
   } catch (err) {
+    if (err instanceof DocumentoEmUso) registrarBloqueio('documento_repetido', origemDoPedido);
     setFlash(Astro.cookies, 'error', userMessage(err, 'Não foi possível cadastrar a empresa. Tente novamente.'));
     // Guarda o que foi digitado (sem dados sensíveis além dos da própria empresa) por alguns minutos
     const { tipo_pessoa, celular, cpf, cnpj, razao_social, nome_empresa } = data;

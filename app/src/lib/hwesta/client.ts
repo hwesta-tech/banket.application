@@ -5,12 +5,15 @@ const TIMEOUT_MS = 10_000;
 
 export interface ManagerResult<T = any> { ok: boolean; status: number; data: T | null }
 
-export async function managerFetch<T = any>(path: string, init: { method?: string; body?: unknown } = {}): Promise<ManagerResult<T>> {
+export async function managerFetch<T = any>(
+  path: string,
+  init: { method?: string; body?: unknown; timeoutMs?: number } = {}
+): Promise<ManagerResult<T>> {
   const base = (hwestaEnv('HWESTA_MANAGER_URL') ?? '').replace(/\/+$/, '');
   const key = hwestaEnv('HWESTA_APP_KEY');
   if (!base || !key) return { ok: false, status: 503, data: { message: 'Integração com o suporte não configurada' } as any };
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => ctrl.abort(), init.timeoutMs ?? TIMEOUT_MS);
   try {
     const res = await fetch(`${base}${path}`, {
       method: init.method ?? 'GET',

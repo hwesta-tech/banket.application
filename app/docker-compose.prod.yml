@@ -61,6 +61,9 @@ x-webapp: &webapp
     - R2_SECRET_ACCESS_KEY=${R2_SECRET_ACCESS_KEY:-}
     - R2_BUCKET=${R2_BUCKET:-}
     - R2_ENDPOINT=${R2_ENDPOINT:-}
+    # Captcha do cadastro (Cloudflare Turnstile, src/lib/turnstile.ts); sem as duas chaves, fica desligado
+    - TURNSTILE_SITE_KEY=${TURNSTILE_SITE_KEY:-}
+    - TURNSTILE_SECRET_KEY=${TURNSTILE_SECRET_KEY:-}
     # Integração com o Manager Hwesta (HCP, ver INTEGRACAO_HWESTA.md); sem as chaves, a integração fica desligada
     - HWESTA_APP_ID=banket
     - HWESTA_MANAGER_URL=${HWESTA_MANAGER_URL:-http://hwesta_manager:4329}

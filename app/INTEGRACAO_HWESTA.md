@@ -129,6 +129,18 @@ seguem pelo HCP. Runbook completo: `/var/www/hwesta/manager/LEITURA_DIRETA.md`.
 - **Contrato**: mudou uma tabela usada por uma view? Mantenha a view com as mesmas colunas. O Postgres recusa remover
   coluna usada por view (a migration falha: é o aviso). Mudar o contrato exige ajustar `src/lib/metricas.js` do Manager.
 
+## Segurança do cadastro (desde 15/12/2026)
+
+O Banket consulta o Manager antes de criar a conta: `POST /api/public/seguranca/cadastro` (PROTOCOLO HCP §4.x; regras em
+`src/lib/seguranca-cadastro.js` do Manager). O Manager barra e-mail descartável e avisa a equipe, por e-mail, do que foi
+barrado ou passou com sinal de risco (user-agent de script, IP repetido, telefone ou documento de outra conta).
+Manager fora do ar ou lento (3 s) → o cadastro segue.
+
+- Código: `src/lib/hwesta/cadastro.ts` (`avaliarCadastro`, `registrarBloqueio`), chamado em `pages/auth/cadastro.astro` (cadastro) e `pages/auth/cadastro-complemento.astro` (empresa).
+- Bloqueios feitos aqui e contados ao Manager: limite de 20 cadastros por hora por IP, CPF/CNPJ que já é de outra empresa (`DocumentoEmUso`, em `server/autoatendimento.ts`) e captcha recusado ou indisponível.
+- Captcha: Cloudflare Turnstile (`src/lib/turnstile.ts`, variáveis `TURNSTILE_SITE_KEY` e `TURNSTILE_SECRET_KEY`), o mesmo dos quatro sistemas. A verificação é feita aqui, direto na Cloudflare, para não depender do Manager; Cloudflare fora do ar → o cadastro é recusado e a equipe avisada. Sem as chaves, fica desligado.
+- O cadastro com Google e o convite de equipe não passam pela consulta.
+
 ## Como conferir
 
 ```bash

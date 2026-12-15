@@ -3,11 +3,13 @@ import AuthLayout from '../../layouts/AuthLayout.astro';
 import Input from '../../components/ui/Input.astro';
 import Button from '../../components/ui/Button.astro';
 import Checkbox from '../../components/ui/Checkbox.astro';
-import { formToObject, userMessage } from '../../lib/forms';
+import { UserError, formToObject, userMessage } from '../../lib/forms';
 import { REGRA_SENHA } from '../../lib/senha';
 import { ipDaRequisicao, permitir } from '../../lib/rateLimit';
 import { cadastrarConta, cadastroSchema, origemCadastro } from '../../server/autoatendimento';
 import { googleConfigurado } from '../../lib/google';
+import { avaliarCadastro, registrarBloqueio } from '../../lib/hwesta/cadastro';
+import { CAMPO_TURNSTILE, chaveDeSiteTurnstile, verificarTurnstile } from '../../lib/turnstile';
 
 // Cadastro self-service: cria a conta (e-mail ainda não confirmado) e envia o link de confirmação.
 // Em erro, a página é renderizada de novo com os valores (nada de dados pessoais na URL).
@@ -17,16 +19,39 @@ let erro: string | null = null;
 const comGoogle = googleConfigurado();
 // ?plano=busca: cadastro gratuito vindo da vitrine do Banket Busca (a empresa nasce no plano Busca)
 const origem = origemCadastro(Astro.url.searchParams.get('plano') === 'busca' ? 'busca' : 'site');
+// Captcha (lib/turnstile.ts): vazio quando as chaves do Turnstile não estão configuradas.
+const chaveCaptcha = chaveDeSiteTurnstile();
 
 if (Astro.request.method === 'POST') {
   const data = formToObject(await Astro.request.formData());
   nome = String(data.nome ?? '');
   email = String(data.email ?? '');
+  // Segurança do cadastro (lib/hwesta/cadastro.ts): o Hwesta Manager barra e-mail descartável e avisa a equipe
+  // do que foi barrado ou saiu com sinal de risco.
+  const origemDoPedido = {
+    email: email.trim().toLowerCase(),
+    nome: nome.trim(),
+    ip: ipDaRequisicao(Astro.request, Astro.clientAddress),
+    userAgent: Astro.request.headers.get('user-agent'),
+  };
   try {
-    if (!permitir(`cadastro:${ipDaRequisicao(Astro.request, Astro.clientAddress)}`, 20, 60 * 60_000)) {
+    if (!permitir(`cadastro:${origemDoPedido.ip}`, 20, 60 * 60_000)) {
+      registrarBloqueio('limite_ip', origemDoPedido, '20 por hora');
       throw new Error('limite');
     }
     const input = cadastroSchema.parse(data);
+    // Robôs: Cloudflare Turnstile. Vem depois da validação para não gastar o token com formulário incompleto.
+    const captcha = await verificarTurnstile({ token: data[CAMPO_TURNSTILE], ip: origemDoPedido.ip });
+    if (!captcha.ok) {
+      registrarBloqueio(captcha.indisponivel ? 'captcha_indisponivel' : 'captcha_recusado', origemDoPedido, captcha.motivo);
+      throw new UserError(captcha.indisponivel
+        ? 'Não foi possível concluir o cadastro agora. Tente novamente em alguns minutos.'
+        : 'Não conseguimos confirmar que o cadastro foi feito por uma pessoa. Conclua a verificação de segurança e tente novamente.');
+    }
+    const avaliacao = await avaliarCadastro({ ...origemDoPedido, email: input.email, nome: input.nome });
+    if (avaliacao.bloqueado) {
+      throw new UserError(avaliacao.mensagem ?? 'Não foi possível criar a conta com estes dados. Fale com o suporte.');
+    }
     await cadastrarConta(input, origemCadastro(data.origem));
     return Astro.redirect(`/auth/validacao?email=${encodeURIComponent(input.email)}`);
   } catch (err) {
@@ -53,6 +78,7 @@ if (Astro.request.method === 'POST') {
       <a href="/privacidade" target="_blank" rel="noopener" class="link">Política de privacidade</a>
     </Checkbox>
 
+    {chaveCaptcha && <div class="cf-turnstile auth-captcha" data-sitekey={chaveCaptcha} data-action="signup" data-language="pt-br" data-appearance="interaction-only"></div>}
     <Button variant="primary" size="large" type="submit">Criar conta</Button>
     {comGoogle && (
       <>
@@ -73,7 +99,36 @@ if (Astro.request.method === 'POST') {
   </div>
 </AuthLayout>
 
+{chaveCaptcha && <script is:inline src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>}
+<script>
+  // Captcha: o widget resolve sozinho na maioria das visitas e põe o token num campo oculto do formulário.
+  // Quem envia antes de o token chegar espera até 10 s por ele; sem token, o servidor recusa e explica.
+  const form = document.querySelector<HTMLFormElement>('form.auth-form');
+  const captcha = form?.querySelector('.cf-turnstile');
+  if (form && captcha) {
+    const token = () => form.querySelector<HTMLInputElement>('[name="cf-turnstile-response"]')?.value;
+    let liberado = false;
+    form.addEventListener('submit', (event) => {
+      if (liberado || token()) return;
+      event.preventDefault();
+      const submitter = event.submitter instanceof HTMLElement ? event.submitter : undefined;
+      const inicio = Date.now();
+      const espera = window.setInterval(() => {
+        if (!token() && Date.now() - inicio < 10_000) return;
+        window.clearInterval(espera);
+        liberado = true;
+        form.requestSubmit(submitter);
+      }, 200);
+    });
+  }
+</script>
+
 <style>
+  /* Sem altura enquanto a verificação é invisível; centralizado quando pede o clique. */
+  .auth-captcha {
+    display: flex;
+    justify-content: center;
+  }
   .auth-aceite-google {
     margin: var(--space-2) 0 0;
     font-size: var(--fs-12);

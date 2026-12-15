@@ -286,6 +286,9 @@ export function slugify(texto: string): string {
   );
 }
 
+/** CPF/CNPJ que já é de outra empresa: a página conta a tentativa ao Hwesta Manager (lib/hwesta/cadastro.ts). */
+export class DocumentoEmUso extends UserError {}
+
 export async function criarEmpresa(usuario: OnboardingUser, input: z.infer<typeof empresaNovaSchema>): Promise<SessionUser> {
   return withSystem(async (db) => {
     const { rows: u } = await db.query<{ nome: string; email: string; verificado: boolean; origem_cadastro: string }>(
@@ -299,7 +302,7 @@ export async function criarEmpresa(usuario: OnboardingUser, input: z.infer<typeo
     const documento = input.tipo_pessoa === 'PJ' ? input.cnpj : input.cpf;
     const { rows: existente } = await db.query('SELECT 1 FROM tenants WHERE documento = $1', [documento]);
     if (existente.length) {
-      throw new UserError(
+      throw new DocumentoEmUso(
         `Já existe uma empresa cadastrada com este ${input.tipo_pessoa === 'PJ' ? 'CNPJ' : 'CPF'}. Peça ao administrador dela um convite de acesso.`
       );
     }
