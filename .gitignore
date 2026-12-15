@@ -56,3 +56,6 @@ app/design-system/uploads/
 
 # backlogs gerados no Figma (capturas e listas de ajustes; ficam só na VPS)
 /app/backlog/
+
+# configuração local do Claude Code (roteiros salvos por sessão)
+.claude/
