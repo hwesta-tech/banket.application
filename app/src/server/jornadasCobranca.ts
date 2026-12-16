@@ -10,7 +10,7 @@
 import { systemQuery } from '../lib/db';
 import { appUrl } from '../lib/mail';
 import { avisarJornada, type ContatoJornada, type ModoJornada } from '../lib/hwesta/jornadas';
-import { emSaoPaulo, somarDias } from '../lib/planos/trial';
+import { diferencaDias, emSaoPaulo, somarDias } from '../lib/planos/trial';
 import { DIAS_TENTATIVAS_CARTAO } from '../lib/planos/cobranca';
 
 export type DadosJornada = Record<string, string | number | boolean | null>;
@@ -200,6 +200,72 @@ export async function varrerCobrancaJornadas(agora = new Date()): Promise<number
       validade_cartao: c.cartao_validade ?? '',
       data_proxima_cobranca: dataDe(c.periodo_fim),
       link_pagamento: appUrl('/configuracoes/financeiro'),
+    });
+    if (modo !== 'off') n++;
+  }
+  return n;
+}
+
+// ---------------------------------------------------------------------------
+// Varredura do agendador: fatura vencida (billing.payment_overdue_d1, Matriz A 6.6)
+// ---------------------------------------------------------------------------
+
+/** Cartão: avisa a partir do 3º dia de atraso (o 1º dia já tem o "pagamento recusado") e alcança até o 7º. */
+export const DIAS_AVISO_CARTAO = 3;
+export const DIAS_AVISO_CARTAO_ATE = 7;
+
+interface FaturaVencida {
+  tenant_id: string;
+  stripe_id: string;
+  valor: number;
+  vencimento: string;
+  cobranca: string;
+  plano_nome: string | null;
+  cartao_final: string | null;
+}
+
+/**
+ * Faturas da assinatura atual em aberto depois do vencimento, ainda antes do rebaixamento (estado "vencida" de
+ * lib/planos/cobranca.ts). Pix: no dia seguinte ao vencimento, até as 12h, quando a empresa volta ao plano Busca.
+ * Cartão: do 3º ao 7º dia de atraso, enquanto o Stripe tenta cobrar de novo. Fica de fora a fatura de uma assinatura
+ * que nunca pagou nenhuma (contratação ainda não concluída: segue a regra do teste e não rebaixa por inadimplência).
+ * Um aviso por fatura (id estável; as duas cores do blue-green podem rodar juntas). Devolve quantos avisou.
+ */
+export async function varrerFaturasVencidas(agora = new Date()): Promise<number> {
+  const { data: hoje, hora } = emSaoPaulo(agora);
+  if (hora < 9) return 0;
+  const pixAinda = hora < 12; // depois das 12h de D+1 a fatura Pix já rebaixou a empresa
+  const { rows } = await systemQuery<FaturaVencida>(
+    `SELECT f.tenant_id, f.stripe_id, f.valor_restante AS valor, to_char(f.vencimento, 'YYYY-MM-DD') AS vencimento,
+            f.cobranca, p.nome AS plano_nome, t.cartao_final
+       FROM assinatura_faturas f
+       JOIN tenants t ON t.id = f.tenant_id AND t.stripe_assinatura_id = f.assinatura_id
+       LEFT JOIN planos p ON p.id = COALESCE(f.plano_id, t.plano_id)
+      WHERE f.status = 'open' AND f.valor_restante > 0 AND f.vencimento IS NOT NULL
+        AND f.motivo IS DISTINCT FROM 'subscription_create'
+        AND t.status = 'active' AND t.stripe_assinatura_status IN ('active', 'past_due')
+        AND EXISTS (SELECT 1 FROM assinatura_faturas pg
+                     WHERE pg.tenant_id = f.tenant_id AND pg.assinatura_id = f.assinatura_id
+                       AND pg.status = 'paid' AND pg.stripe_id <> f.stripe_id)
+        AND ((f.cobranca = 'send_invoice' AND $1 AND f.vencimento = $2::date)
+          OR (f.cobranca = 'charge_automatically' AND f.vencimento BETWEEN $3::date AND $4::date))`,
+    [pixAinda, somarDias(hoje, -1), somarDias(hoje, -DIAS_AVISO_CARTAO_ATE), somarDias(hoje, -DIAS_AVISO_CARTAO)]
+  );
+  let n = 0;
+  for (const f of rows) {
+    const pix = f.cobranca === 'send_invoice';
+    const diasAtraso = diferencaDias(f.vencimento, hoje);
+    const caminho = pix ? `configuracoes/financeiro/pagar/${f.stripe_id}` : 'configuracoes/financeiro';
+    const modo = await avisarCobranca('billing.payment_overdue_d1', f.tenant_id, `fatura_vencida:${f.stripe_id}`, {
+      id_fatura: f.stripe_id,
+      nome_plano: f.plano_nome ?? '',
+      valor_fatura: brl(f.valor),
+      data_vencimento: dataBR(f.vencimento),
+      data_suspensao: dataDoRebaixamento(f.vencimento, pix),
+      dias_atraso: diasAtraso,
+      forma_pagamento: formaPagamentoTexto(pix ? 'pix' : 'cartao', f.cartao_final),
+      link_fatura: appUrl(`/${caminho}`),
+      caminho_fatura: caminho, // botão do WhatsApp (app.banket.com.br/{{1}})
     });
     if (modo !== 'off') n++;
   }

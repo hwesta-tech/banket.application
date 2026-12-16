@@ -133,3 +133,70 @@ describe('varrerCobrancaJornadas', () => {
     expect(corpo2.data).toMatchObject({ final_cartao: '4242', validade_cartao: '01/27', data_proxima_cobranca: '20/01/2027' });
   });
 });
+
+describe('varrerFaturasVencidas', () => {
+  beforeEach(() => {
+    systemQuery.mockReset();
+    avisarJornada.mockReset();
+  });
+
+  it('antes das 9h não faz nada', async () => {
+    expect(await c.varrerFaturasVencidas(new Date('2027-01-11T10:00:00Z'))).toBe(0); // 07h em São Paulo
+    expect(systemQuery).not.toHaveBeenCalled();
+  });
+
+  it('Pix no dia seguinte ao vencimento (antes das 12h) e cartão do 3º ao 7º dia de atraso', async () => {
+    systemQuery
+      .mockResolvedValueOnce({
+        rows: [
+          { tenant_id: 't1', stripe_id: 'in_pix', valor: 197, vencimento: '2027-01-10', cobranca: 'send_invoice', plano_nome: 'Profissional', cartao_final: null },
+          { tenant_id: 't2', stripe_id: 'in_cartao', valor: 89, vencimento: '2027-01-08', cobranca: 'charge_automatically', plano_nome: 'Essencial', cartao_final: '4242' },
+        ],
+      })
+      .mockResolvedValueOnce({ rows: [pessoa('u1', 'owner')] })
+      .mockResolvedValueOnce({ rows: [pessoa('u2', 'owner')] });
+    avisarJornada.mockResolvedValue('live');
+    expect(await c.varrerFaturasVencidas(new Date('2027-01-11T13:00:00Z'))).toBe(2); // 10h em São Paulo
+    // Pix ainda vale (antes das 12h), vencida ontem; cartão vencido entre 7 e 3 dias atrás
+    expect(systemQuery.mock.calls[0][1]).toEqual([true, '2027-01-10', '2027-01-04', '2027-01-08']);
+
+    const [ev1, corpo1, op1] = avisarJornada.mock.calls[0];
+    expect([ev1, op1.id]).toEqual(['billing.payment_overdue_d1', 'fatura_vencida:in_pix']);
+    expect(corpo1.data).toMatchObject({
+      id_fatura: 'in_pix',
+      nome_plano: 'Profissional',
+      valor_fatura: expect.stringContaining('197,00'),
+      data_vencimento: '10/01/2027',
+      data_suspensao: '11/01/2027',
+      dias_atraso: 1,
+      forma_pagamento: 'Pix',
+      link_fatura: 'https://app.banket.com.br/configuracoes/financeiro/pagar/in_pix',
+      caminho_fatura: 'configuracoes/financeiro/pagar/in_pix',
+    });
+
+    const [ev2, corpo2, op2] = avisarJornada.mock.calls[1];
+    expect([ev2, op2.id]).toEqual(['billing.payment_overdue_d1', 'fatura_vencida:in_cartao']);
+    expect(corpo2.data).toMatchObject({
+      data_vencimento: '08/01/2027',
+      data_suspensao: '08/02/2027',
+      dias_atraso: 3,
+      forma_pagamento: 'cartão final 4242',
+      link_fatura: 'https://app.banket.com.br/configuracoes/financeiro',
+      caminho_fatura: 'configuracoes/financeiro',
+    });
+  });
+
+  it('depois das 12h o Pix sai da consulta (a empresa já voltou ao plano Busca)', async () => {
+    systemQuery.mockResolvedValueOnce({ rows: [] });
+    expect(await c.varrerFaturasVencidas(new Date('2027-01-11T16:00:00Z'))).toBe(0); // 13h em São Paulo
+    expect(systemQuery.mock.calls[0][1][0]).toBe(false);
+  });
+
+  it('evento fora de live não conta', async () => {
+    systemQuery
+      .mockResolvedValueOnce({ rows: [{ tenant_id: 't1', stripe_id: 'in_1', valor: 50, vencimento: '2027-01-10', cobranca: 'send_invoice', plano_nome: null, cartao_final: null }] })
+      .mockResolvedValueOnce({ rows: [pessoa('u1', 'owner')] });
+    avisarJornada.mockResolvedValue('off');
+    expect(await c.varrerFaturasVencidas(new Date('2027-01-11T13:00:00Z'))).toBe(0);
+  });
+});

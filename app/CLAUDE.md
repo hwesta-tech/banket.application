@@ -1379,7 +1379,9 @@ transacionais usam `emailLayout` (título, parágrafos, botão, rodapé); os do 
   1º), `billing.subscription_reactivated`, `billing.payment_action_required`, `billing.renewal_upcoming` (cartão,
   `invoice.upcoming`), `billing.refund_issued`, `billing.payment_method_updated`, `plan.changed` (troca com
   assinatura) e, no agendador (`varrerCobrancaJornadas`), `billing.invoice_due_soon` (Pix vence amanhã) e
-  `billing.card_expiring` (30 dias). O aviso do último dia do teste (D0) não tem evento e segue por e-mail.
+  `billing.card_expiring` (30 dias). Fatura vencida antes do rebaixamento (`varrerFaturasVencidas`, migration 074):
+  `billing.payment_overdue_d1`, Pix no dia seguinte ao vencimento até as 12h e cartão do 3º ao 7º dia de atraso, uma
+  vez por fatura (`id_fatura`, `dias_atraso`, `data_suspensao`, `caminho_fatura` para o botão do WhatsApp). O aviso do último dia do teste (D0) não tem evento e segue por e-mail.
 
 ### Banket Busca: vitrine pública — app à parte em `../busca` (`busca.banket.com.br`)
 - Desde 12/2026 a vitrine pública (busca, perfil, categorias e cidades, sitemaps, API `/api/vitrine/*`, página de

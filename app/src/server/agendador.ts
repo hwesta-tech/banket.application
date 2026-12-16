@@ -12,7 +12,7 @@ import { renovarTokensInstagram } from './instagram';
 import { processarPendentesInstagram } from './inbox/instagram';
 import { iniciarEnvioJornadas } from '../lib/hwesta/jornadas';
 import { varrerPrimeiroValor } from './jornadas';
-import { varrerCobrancaJornadas } from './jornadasCobranca';
+import { varrerCobrancaJornadas, varrerFaturasVencidas } from './jornadasCobranca';
 
 const INTERVALO_MS = 10 * 60_000;
 const PRIMEIRA_MS = 30_000;
@@ -72,6 +72,13 @@ async function tique(): Promise<void> {
     if (n) console.log(`[agendador] jornadas: ${n} aviso(s) de cobrança`);
   } catch (err) {
     console.error('[agendador] avisos de cobrança falharam:', err);
+  }
+  // Fatura vencida antes do rebaixamento (Pix até as 12h de D+1; cartão do 3º ao 7º dia de atraso)
+  try {
+    const n = await varrerFaturasVencidas();
+    if (n) console.log(`[agendador] jornadas: ${n} aviso(s) de fatura vencida`);
+  } catch (err) {
+    console.error('[agendador] avisos de fatura vencida falharam:', err);
   }
   try {
     const n = await avisarPrazosVencendo();
