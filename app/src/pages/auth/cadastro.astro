@@ -6,6 +6,7 @@ import Checkbox from '../../components/ui/Checkbox.astro';
 import { UserError, formToObject, userMessage } from '../../lib/forms';
 import { REGRA_SENHA } from '../../lib/senha';
 import { ipDaRequisicao, permitir } from '../../lib/rateLimit';
+import { origemDoAcesso } from '../../lib/origemAcesso';
 import { cadastrarConta, cadastroSchema, origemCadastro } from '../../server/autoatendimento';
 import { googleConfigurado } from '../../lib/google';
 import { avaliarCadastro, registrarBloqueio } from '../../lib/hwesta/cadastro';
@@ -52,7 +53,7 @@ if (Astro.request.method === 'POST') {
     if (avaliacao.bloqueado) {
       throw new UserError(avaliacao.mensagem ?? 'Não foi possível criar a conta com estes dados. Fale com o suporte.');
     }
-    await cadastrarConta(input, origemCadastro(data.origem));
+    await cadastrarConta(input, origemCadastro(data.origem), origemDoAcesso(Astro.request, Astro.clientAddress));
     return Astro.redirect(`/auth/validacao?email=${encodeURIComponent(input.email)}`);
   } catch (err) {
     // Mantém nome e e-mail digitados (a senha nunca volta para a página)

@@ -21,6 +21,7 @@ import { emailLayout } from '../emails';
 import { sincronizarPrivacidade } from './privacidade';
 import { sincronizarConversao } from './conversao';
 import type { SessionUser } from '../../lib/auth';
+import type { OrigemAcesso } from '../../lib/origemAcesso';
 import { avisarJornada } from '../../lib/hwesta/jornadas';
 import { avisarContaAtivada, contatoJornada, primeiroNome } from '../jornadas';
 
@@ -372,7 +373,11 @@ export async function buscarReivindicacao(token: string | null): Promise<Reivind
  * Cria o acesso (ou confere a senha de quem já tem conta), vincula como proprietário da empresa inteira (todas as
  * unidades) e aplica os padrões do app, que a importação não criou. O plano continua o Busca.
  */
-export async function assumirPerfil(token: string, dados: { nome?: string; senha: string; confirmacao?: string }): Promise<SessionUser> {
+export async function assumirPerfil(
+  token: string,
+  dados: { nome?: string; senha: string; confirmacao?: string },
+  acesso?: OrigemAcesso
+): Promise<SessionUser> {
   const user = await withSystem(async (db) => {
     const { rows } = await db.query<{ id: string; email: string; tenant_id: string; payload: { reivindicacao_id?: string } }>(
       `SELECT id, email, tenant_id, payload FROM auth_tokens
@@ -402,15 +407,22 @@ export async function assumirPerfil(token: string, dados: { nome?: string; senha
       if (erroSenha) throw new UserError(erroSenha);
       // O link chegou nesse e-mail, conferido pela equipe: já está confirmado
       const { rows: novo } = await db.query<{ id: string; nome: string }>(
-        `INSERT INTO usuarios (nome, email, senha_hash, email_verificado_em, origem_cadastro)
-         VALUES ($1, lower($2), crypt($3, gen_salt('bf')), now(), 'busca') RETURNING id, nome`,
-        [nome, t.email, dados.senha]
+        `INSERT INTO usuarios (nome, email, senha_hash, email_verificado_em, origem_cadastro, cadastro_ip, cadastro_user_agent)
+         VALUES ($1, lower($2), crypt($3, gen_salt('bf')), now(), 'busca', $4, $5) RETURNING id, nome`,
+        [nome, t.email, dados.senha, acesso?.ip ?? null, acesso?.userAgent ?? null]
       );
       usuario = novo[0];
     }
     await db.query(`INSERT INTO tenant_usuarios (tenant_id, usuario_id, role, ativo) VALUES ($1, $2, 'owner', true)`, [t.tenant_id, usuario.id]);
     await db.query('SELECT aplicar_padroes_tenant_completo($1)', [t.tenant_id]);
-    await db.query(`UPDATE tenants SET email = coalesce(email, lower($2)), updated_at = now() WHERE id = $1`, [t.tenant_id, t.email]);
+    // A empresa importada passa a ter dono agora: o cadastro dela (manager_ro.v_acessos_ip) é este acesso
+    await db.query(
+      `UPDATE tenants SET email = coalesce(email, lower($2)),
+              cadastro_user_agent = CASE WHEN cadastro_ip IS NULL THEN $4 ELSE cadastro_user_agent END,
+              cadastro_ip = coalesce(cadastro_ip, $3::inet), updated_at = now()
+        WHERE id = $1`,
+      [t.tenant_id, t.email, acesso?.ip ?? null, acesso?.userAgent ?? null]
+    );
     await db.query('UPDATE auth_tokens SET usado_em = now(), usuario_id = $2 WHERE id = $1', [t.id, usuario.id]);
     if (t.payload.reivindicacao_id) {
       await db.query(`UPDATE busca_reivindicacoes SET status = 'concluida', concluida_em = now(), usuario_id = $2 WHERE id = $1`, [

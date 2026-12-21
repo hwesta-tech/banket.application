@@ -7,6 +7,7 @@ import { invalidateUsuario } from '../lib/membership';
 import { normalizeRole, type OnboardingUser, type Role, type SessionUser } from '../lib/auth';
 import { UserError, requiredText } from '../lib/forms';
 import { validarSenha } from '../lib/senha';
+import type { OrigemAcesso } from '../lib/origemAcesso';
 import { generateToken, hashToken } from '../lib/tokens';
 import { cnpjValido, cpfValido, somenteDigitos } from '../lib/documento';
 import { appUrl, sendMail } from '../lib/mail';
@@ -139,7 +140,11 @@ export const cadastroSchema = z
     if (erro) ctx.addIssue({ code: 'custom', message: erro });
   });
 
-export async function cadastrarConta(input: z.infer<typeof cadastroSchema>, origem: OrigemCadastro = 'site'): Promise<void> {
+export async function cadastrarConta(
+  input: z.infer<typeof cadastroSchema>,
+  origem: OrigemCadastro = 'site',
+  acesso?: OrigemAcesso
+): Promise<void> {
   type Pessoa = { id: string; nome: string; email: string };
   const resultado = await withSystem<{ existente: Pessoa } | { usuario: Pessoa; token: string }>(async (db) => {
     const { rows } = await db.query<{ id: string; nome: string; email: string; verificado: boolean }>(
@@ -160,8 +165,9 @@ export async function cadastrarConta(input: z.infer<typeof cadastroSchema>, orig
       return { usuario: { id, nome: input.nome, email: input.email }, token };
     } else {
       const novo = await db.query<{ id: string }>(
-        `INSERT INTO usuarios (nome, email, senha_hash, origem_cadastro) VALUES ($1, $2, crypt($3, gen_salt('bf')), $4) RETURNING id`,
-        [input.nome, input.email, input.senha, origem]
+        `INSERT INTO usuarios (nome, email, senha_hash, origem_cadastro, cadastro_ip, cadastro_user_agent)
+         VALUES ($1, $2, crypt($3, gen_salt('bf')), $4, $5, $6) RETURNING id`,
+        [input.nome, input.email, input.senha, origem, acesso?.ip ?? null, acesso?.userAgent ?? null]
       );
       id = novo.rows[0].id;
     }
@@ -348,14 +354,22 @@ export function slugify(texto: string): string {
 /** CPF/CNPJ que já é de outra empresa: a página conta a tentativa ao Hwesta Manager (lib/hwesta/cadastro.ts). */
 export class DocumentoEmUso extends UserError {}
 
-export async function criarEmpresa(usuario: OnboardingUser, input: z.infer<typeof empresaNovaSchema>): Promise<SessionUser> {
-  const sessao = await criarEmpresaNoBanco(usuario, input);
+export async function criarEmpresa(
+  usuario: OnboardingUser,
+  input: z.infer<typeof empresaNovaSchema>,
+  acesso?: OrigemAcesso
+): Promise<SessionUser> {
+  const sessao = await criarEmpresaNoBanco(usuario, input, acesso);
   // Depois do commit: jornada account.activated (sem e-mail próprio)
   await avisarContaAtivada(sessao.tenantId, sessao);
   return sessao;
 }
 
-async function criarEmpresaNoBanco(usuario: OnboardingUser, input: z.infer<typeof empresaNovaSchema>): Promise<SessionUser> {
+async function criarEmpresaNoBanco(
+  usuario: OnboardingUser,
+  input: z.infer<typeof empresaNovaSchema>,
+  acesso?: OrigemAcesso
+): Promise<SessionUser> {
   return withSystem(async (db) => {
     const { rows: u } = await db.query<{ nome: string; email: string; verificado: boolean; origem_cadastro: string }>(
       'SELECT nome, email, email_verificado_em IS NOT NULL AS verificado, origem_cadastro FROM usuarios WHERE id = $1 FOR UPDATE',
@@ -381,9 +395,13 @@ async function criarEmpresaNoBanco(usuario: OnboardingUser, input: z.infer<typeo
 
     const origem = origemCadastro(u[0].origem_cadastro);
     const { rows: t } = await db.query<{ id: string }>(
-      `INSERT INTO tenants (nome, slug, tipo_pessoa, documento, razao_social, email, telefone, endereco, onboarding_completo, origem_cadastro)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, $9) RETURNING id`,
-      [nome, slug, input.tipo_pessoa, documento, input.tipo_pessoa === 'PJ' ? input.razao_social : null, u[0].email, input.celular, null, origem]
+      `INSERT INTO tenants (nome, slug, tipo_pessoa, documento, razao_social, email, telefone, endereco, onboarding_completo,
+                            origem_cadastro, cadastro_ip, cadastro_user_agent)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, $9, $10, $11) RETURNING id`,
+      [
+        nome, slug, input.tipo_pessoa, documento, input.tipo_pessoa === 'PJ' ? input.razao_social : null, u[0].email,
+        input.celular, null, origem, acesso?.ip ?? null, acesso?.userAgent ?? null,
+      ]
     );
     const tenantId = t[0].id;
     // Padrões da empresa: status do Kanban, tipos, formatos, categorias, faixas, template e blocos da proposta

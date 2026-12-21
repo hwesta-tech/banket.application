@@ -620,6 +620,7 @@ resposta, `ordem`, `nota`, `opcoes TEXT[]`, `texto`.
 | `032_busca` | tabelas do Banket Busca, extensões de geolocalização e texto, `eventos.origem` com `busca` |
 | `033_busca_cidades` | 5.571 municípios com centroide (fonte kelvins/municipios-brasileiros, dados do IBGE) |
 | `034_busca_sem_pacotes` | cadastro do perfil em 6 etapas (sem pacotes nem preço): recalcula `etapa_concluida` (6 = publicado) e `completude` com os pesos novos |
+| `075_acessos_ip_atividade` | IP de origem para o Manager detectar abuso: `usuarios`/`tenants.cadastro_ip` + `cadastro_user_agent`, `acessos_login` (cada sessão aberta: método, IP, navegador; `lib/origemAcesso.ts`), `atividade_hora` (requisições e exportações por usuário × hora, `lib/atividade.ts` no middleware) e as views `manager_ro.v_acessos_ip` e `v_atividade_hora` |
 | `069_notificacoes` | sino de notificações: `notificacoes` (por pessoa e empresa: `tipo` conta/suporte/aviso, `titulo`, `mensagem`, `link` só interno, `chave` única por pessoa, `lida_em`; RLS) |
 | `062_instagram_fluxo_proposta` | fluxo de geração de proposta no Direct: `instagram_fluxo_config` (perguntas, apresentação, abertura, encerramento por conta) e `instagram_fluxos` (estado por conversa, um em andamento; RLS), `mensagens.automatica`/`automacao`, `conversas.ig_apresentou_em`, `eventos.origem` aceita `instagram`, recurso `instagram_automacao_mes` (Profissional 1.000, Prime 5.000, Master/Completo sem limite) |
 | `063_instagram_atendimento_automatico` | atendimento automático no Direct: `instagram_atendimento_situacoes` (liga/desliga e abordagem por conta e situação) e `instagram_atendimento_log` (cada decisão; RLS), `mensagens.automacao_detalhe` |
@@ -754,6 +755,14 @@ Tokens: 32 bytes aleatórios em base64url; só o SHA-256 é gravado; emitir um t
 | Formulário público | 5 envios / 10 min por slug+IP, mais honeypot `_website` |
 
 O IP vem de `X-Real-IP` ou do **último** item de `X-Forwarded-For` (os primeiros podem ser forjados).
+
+**IP gravado** (migration 075, `lib/origemAcesso.ts`): o cadastro guarda IP e navegador em `usuarios.cadastro_ip`/
+`cadastro_user_agent` (cadastro, Google, convite, reivindicação) e em `tenants.cadastro_ip`/`cadastro_user_agent`
+(cadastro complementar; na reivindicação, se ainda vazio). Toda sessão aberta (senha, link, Google, confirmação do
+e-mail, convite, reivindicação) vira uma linha em `acessos_login` (sem empresa quando segue para o cadastro
+complementar). O middleware conta as requisições autenticadas por usuário × hora em `atividade_hora` (`lib/atividade.ts`:
+sem `/uploads/` nem a consulta do Inbox ao vivo; CSVs, PDFs e o contexto da IA contam também como exportação). Fluxo
+novo que abre sessão: chame `registrarLogin`.
 
 ---
 

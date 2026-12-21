@@ -14,6 +14,7 @@ import {
   type TokensGoogle,
 } from '../lib/google';
 import { sessaoDoUsuario, type ResultadoLogin } from './autoatendimento';
+import type { OrigemAcesso } from '../lib/origemAcesso';
 
 export interface ContaGoogle {
   email: string;
@@ -70,7 +71,7 @@ async function gravarVinculo(usuarioId: string, perfil: PerfilGoogle, tokens: To
  * Login com o Google: encontra a conta pelo `sub`, senão pelo e-mail (confirmado pelo Google), senão cria uma
  * conta nova (senha aleatória; o e-mail já nasce verificado). Devolve o mesmo resultado do login por senha.
  */
-export async function entrarComGoogle(tokens: TokensGoogle): Promise<ResultadoLogin> {
+export async function entrarComGoogle(tokens: TokensGoogle, acesso?: OrigemAcesso): Promise<ResultadoLogin> {
   const perfil = await perfilGoogle(tokens.access_token);
   if (!perfil.email_verified) throw new UserError('O Google não confirmou este e-mail. Use outra conta Google.');
 
@@ -106,9 +107,9 @@ export async function entrarComGoogle(tokens: TokensGoogle): Promise<ResultadoLo
     }
     const nome = (perfil.name ?? perfil.email.split('@')[0]).slice(0, 255);
     const novo = await db.query<{ id: string; nome: string; email: string }>(
-      `INSERT INTO usuarios (nome, email, senha_hash, email_verificado_em)
-       VALUES ($1, $2, crypt($3, gen_salt('bf')), now()) RETURNING id, nome, email`,
-      [nome, perfil.email, crypto.randomBytes(32).toString('base64url')]
+      `INSERT INTO usuarios (nome, email, senha_hash, email_verificado_em, cadastro_ip, cadastro_user_agent)
+       VALUES ($1, $2, crypt($3, gen_salt('bf')), now(), $4, $5) RETURNING id, nome, email`,
+      [nome, perfil.email, crypto.randomBytes(32).toString('base64url'), acesso?.ip ?? null, acesso?.userAgent ?? null]
     );
     return novo.rows[0];
   });

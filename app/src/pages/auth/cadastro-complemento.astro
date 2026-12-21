@@ -9,6 +9,7 @@ import { formToObject, userMessage } from '../../lib/forms';
 import { DocumentoEmUso, criarEmpresa, empresaNovaSchema } from '../../server/autoatendimento';
 import { avaliarCadastro, registrarBloqueio } from '../../lib/hwesta/cadastro';
 import { ipDaRequisicao } from '../../lib/rateLimit';
+import { origemDoAcesso } from '../../lib/origemAcesso';
 
 // Cadastro complementar (frame "Login - Cadastro Complemento"): dados da empresa → cria o tenant com os padrões.
 const usuario = await verifyOnboarding(Astro.cookies.get(ONBOARDING_COOKIE)?.value);
@@ -32,7 +33,7 @@ if (Astro.request.method === 'POST') {
     userAgent: Astro.request.headers.get('user-agent'),
   };
   try {
-    const sessao = await criarEmpresa(usuario, empresaNovaSchema.parse(data));
+    const sessao = await criarEmpresa(usuario, empresaNovaSchema.parse(data), origemDoAcesso(Astro.request, Astro.clientAddress));
     // Sinais de risco de quem concluiu (telefone repetido, navegador de script): só aviso, sem esperar a resposta.
     void avaliarCadastro(origemDoPedido).catch(() => {});
     clearOnboardingCookie(Astro.cookies);

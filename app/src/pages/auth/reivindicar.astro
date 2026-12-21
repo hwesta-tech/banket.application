@@ -12,6 +12,7 @@ import { userMessage } from '../../lib/forms';
 import { REGRA_SENHA } from '../../lib/senha';
 import { assumirPerfil, buscarReivindicacao } from '../../server/busca/reivindicacao';
 import { invalidarEmpresas } from '../../server/autoatendimento';
+import { origemDoAcesso, registrarLogin } from '../../lib/origemAcesso';
 
 const token = Astro.url.searchParams.get('token');
 let errorMessage = '';
@@ -22,11 +23,13 @@ if (Astro.request.method === 'POST' && token) {
   nomeDigitado = data.get('nome')?.toString() ?? '';
   try {
     if (!data.get('termos') && !data.get('conta_existente')) throw new Error('termos');
-    const user = await assumirPerfil(token, {
-      nome: nomeDigitado,
-      senha: data.get('senha')?.toString() ?? '',
-      confirmacao: data.get('confirma_senha')?.toString(),
-    });
+    const acesso = origemDoAcesso(Astro.request, Astro.clientAddress);
+    const user = await assumirPerfil(
+      token,
+      { nome: nomeDigitado, senha: data.get('senha')?.toString() ?? '', confirmacao: data.get('confirma_senha')?.toString() },
+      acesso
+    );
+    registrarLogin(user.id, user.tenantId, 'reivindicacao', acesso);
     invalidateMembership(user.id, user.tenantId);
     invalidarEmpresas(user.id);
     setSessionCookie(Astro.cookies, await signSession(user));

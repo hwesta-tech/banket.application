@@ -6,6 +6,7 @@ import Checkbox from '../../components/ui/Checkbox.astro';
 import { destinoInterno, setOnboardingCookie, setSessionCookie, signOnboarding, signSession } from '../../lib/auth';
 import { setFlash } from '../../lib/flash';
 import { excedeu, ipDaRequisicao, permitir, zerar } from '../../lib/rateLimit';
+import { origemDoAcesso, registrarLogin } from '../../lib/origemAcesso';
 import { autenticar } from '../../server/autoatendimento';
 import { googleConfigurado } from '../../lib/google';
 
@@ -46,9 +47,11 @@ if (Astro.request.method === 'POST') {
       switch (r.tipo) {
         case 'sessao':
           zerar(chave);
+          registrarLogin(r.usuario.id, r.usuario.tenantId, 'senha', origemDoAcesso(Astro.request, Astro.clientAddress));
           setSessionCookie(Astro.cookies, await signSession(r.usuario), manter);
           return Astro.redirect(destino);
         case 'onboarding':
+          registrarLogin(r.usuario.id, null, 'senha', origemDoAcesso(Astro.request, Astro.clientAddress));
           setOnboardingCookie(Astro.cookies, await signOnboarding(r.usuario));
           return Astro.redirect('/auth/cadastro-complemento');
         case 'nao_verificado':

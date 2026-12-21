@@ -5,6 +5,7 @@ import { UserError } from '../lib/forms';
 import { validarSenha } from '../lib/senha';
 import { hashToken } from '../lib/tokens';
 import type { ConviteAceito } from './jornadasEquipe';
+import type { OrigemAcesso } from '../lib/origemAcesso';
 
 export interface ConviteValido {
   email: string;
@@ -28,7 +29,8 @@ export async function buscarConvite(token: string | null): Promise<ConviteValido
 
 export async function aceitarConvite(
   token: string,
-  dados: { nome?: string; senha: string; confirmacao?: string }
+  dados: { nome?: string; senha: string; confirmacao?: string },
+  acesso?: OrigemAcesso
 ): Promise<{ user: SessionUser; aviso: ConviteAceito }> {
   return withSystem(async (db) => {
     const { rows } = await db.query<{ id: string; email: string; tenant_id: string; payload: { role?: string } }>(
@@ -55,9 +57,9 @@ export async function aceitarConvite(
       const erroSenha = validarSenha(dados.senha, dados.confirmacao);
       if (erroSenha) throw new UserError(erroSenha);
       const { rows: novo } = await db.query<{ id: string; nome: string }>(
-        `INSERT INTO usuarios (nome, email, senha_hash, email_verificado_em)
-         VALUES ($1, lower($2), crypt($3, gen_salt('bf')), now()) RETURNING id, nome`,
-        [nome, convite.email, dados.senha]
+        `INSERT INTO usuarios (nome, email, senha_hash, email_verificado_em, cadastro_ip, cadastro_user_agent)
+         VALUES ($1, lower($2), crypt($3, gen_salt('bf')), now(), $4, $5) RETURNING id, nome`,
+        [nome, convite.email, dados.senha, acesso?.ip ?? null, acesso?.userAgent ?? null]
       );
       usuario = novo[0];
     }

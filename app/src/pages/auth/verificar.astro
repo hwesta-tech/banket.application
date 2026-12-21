@@ -4,6 +4,7 @@ import Button from '../../components/ui/Button.astro';
 import { setFlash } from '../../lib/flash';
 import { setOnboardingCookie, setSessionCookie, signOnboarding, signSession } from '../../lib/auth';
 import { sessaoDoUsuario, verificarEmail } from '../../server/autoatendimento';
+import { origemDoAcesso, registrarLogin } from '../../lib/origemAcesso';
 
 // Link do e-mail de confirmação: valida a conta e segue para o cadastro da empresa. Como no link de acesso, abrir o link
 // só mostra o botão; o token é consumido no POST.
@@ -17,6 +18,7 @@ if (Astro.request.method === 'POST') {
   }
   // Conta que já tem empresa (ex.: aceitou um convite antes de confirmar): entra direto
   const sessao = await sessaoDoUsuario(usuario.id);
+  registrarLogin(usuario.id, sessao?.tenantId ?? null, 'verificacao', origemDoAcesso(Astro.request, Astro.clientAddress));
   if (sessao) {
     setSessionCookie(Astro.cookies, await signSession(sessao));
     return Astro.redirect('/dashboard');

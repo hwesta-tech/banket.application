@@ -4,6 +4,7 @@ import { lerTokenSessao, clearSessionCookie, isAdmin } from './lib/auth';
 import { consumeFlash, setFlash } from './lib/flash';
 import { conferirSessao } from './lib/membership';
 import { registrarAcesso } from './lib/acessos';
+import { registrarAtividade } from './lib/atividade';
 import { ErroPlano, entitlements, podeUsarEm } from './lib/planos/gating';
 import { inicioDoPlano, recursoDaRota } from './lib/planos/rotas';
 import { PAGINA_ESCOLHA_PLANO, deveEscolherPlano, verificarTrialVencido } from './server/planos';
@@ -102,6 +103,7 @@ async function autorizar(context: APIContext, next: MiddlewareNext): Promise<Res
   }
   context.locals.user = user;
   registrarAcesso(user.id, user.tenantId, new Date(), { nome: user.nome, email: user.email, role: user.role });
+  registrarAtividade(user.id, user.tenantId, pathname);
 
   const suspensa = membership?.tenantStatus !== 'active';
   if (suspensa && !LIBERADAS_SUSPENSA.has(pathname)) {

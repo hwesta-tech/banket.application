@@ -4,6 +4,7 @@ import Button from '../../components/ui/Button.astro';
 import { setFlash } from '../../lib/flash';
 import { setOnboardingCookie, setSessionCookie, signOnboarding, signSession } from '../../lib/auth';
 import { entrarComLink } from '../../server/autoatendimento';
+import { origemDoAcesso, registrarLogin } from '../../lib/origemAcesso';
 
 // Link de acesso recebido por e-mail (uso único). Abrir o link só mostra o botão: o token é consumido no POST, para que
 // verificadores de link do e-mail (que abrem a página antes da pessoa) não gastem o link, e outro site não consiga
@@ -13,10 +14,12 @@ const token = Astro.url.searchParams.get('token');
 if (Astro.request.method === 'POST') {
   const r = await entrarComLink(token);
   if (r.tipo === 'sessao') {
+    registrarLogin(r.usuario.id, r.usuario.tenantId, 'link', origemDoAcesso(Astro.request, Astro.clientAddress));
     setSessionCookie(Astro.cookies, await signSession(r.usuario));
     return Astro.redirect('/dashboard');
   }
   if (r.tipo === 'onboarding') {
+    registrarLogin(r.usuario.id, null, 'link', origemDoAcesso(Astro.request, Astro.clientAddress));
     setOnboardingCookie(Astro.cookies, await signOnboarding(r.usuario));
     return Astro.redirect('/auth/cadastro-complemento');
   }

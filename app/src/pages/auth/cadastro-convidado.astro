@@ -11,6 +11,7 @@ import { REGRA_SENHA } from '../../lib/senha';
 import { aceitarConvite, buscarConvite } from '../../server/convites';
 import { invalidarEmpresas } from '../../server/autoatendimento';
 import { avisarConviteAceito } from '../../server/jornadasEquipe';
+import { origemDoAcesso, registrarLogin } from '../../lib/origemAcesso';
 
 const token = Astro.url.searchParams.get('token');
 let errorMessage = '';
@@ -23,11 +24,13 @@ if (Astro.request.method === 'POST' && token) {
     if (!data.get('termos') && !data.get('conta_existente')) {
       throw new Error('termos');
     }
-    const { user, aviso } = await aceitarConvite(token, {
-      nome: nomeDigitado,
-      senha: data.get('senha')?.toString() ?? '',
-      confirmacao: data.get('confirma_senha')?.toString(),
-    });
+    const acesso = origemDoAcesso(Astro.request, Astro.clientAddress);
+    const { user, aviso } = await aceitarConvite(
+      token,
+      { nome: nomeDigitado, senha: data.get('senha')?.toString() ?? '', confirmacao: data.get('confirma_senha')?.toString() },
+      acesso
+    );
+    registrarLogin(user.id, user.tenantId, 'convite', acesso);
     invalidateMembership(user.id, user.tenantId);
     invalidarEmpresas(user.id);
     void avisarConviteAceito(aviso);

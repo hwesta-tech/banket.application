@@ -122,6 +122,11 @@ seguem pelo HCP. Runbook completo: `/var/www/hwesta/manager/LEITURA_DIRETA.md`.
 - Schema `manager_ro` com as views `v_contas`, `v_plano_historico`, `v_faturas`, `v_uso_semanal`, `v_uso_atual`,
   `v_ativacao`, `v_comunicacao_semanal` e `v_busca_funil`. Os nomes de coluna são os mesmos do Yosp (migration 072 de
   lá): o Manager trata as duas plataformas com o mesmo código.
+- Detecção de abuso (migration 075, igual nos 4 sistemas): `v_acessos_ip` (`conta_id`, `user_id`, `email`, `tipo`
+  cadastro|login, `em`, `ip`, `user_agent`: o cadastro de cada conta, mesmo sem IP, e as sessões abertas com IP nos
+  últimos 90 dias) e `v_atividade_hora` (`conta_id`, `user_id`, `hora`, `eventos` = requisições autenticadas,
+  `exportacoes` = CSVs/PDFs/contexto da IA baixados; últimos 7 dias). Fontes: `acessos_login`, `atividade_hora` e
+  `usuarios`/`tenants.cadastro_ip` (`lib/origemAcesso.ts`, `lib/atividade.ts`).
 - Papel `manager_reader`: só `SELECT` nessas views. Criado NOLOGIN pela migration; LOGIN e senha são definidos à mão.
 - O Postgres entra na rede interna `hwesta_data_net` (alias `banket_db`; ver `docker-compose.prod.yml`).
 - `acessos_dia`: uma linha por usuário × empresa × dia, gravada pelo middleware (`lib/acessos.ts`, no máximo a cada

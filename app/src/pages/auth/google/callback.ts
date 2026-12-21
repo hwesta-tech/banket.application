@@ -5,9 +5,10 @@ import { userMessage } from '../../../lib/forms';
 import { trocarCodigo, verificarEstado } from '../../../lib/google';
 import { entrarComGoogle, vincularGoogle } from '../../../server/googleConta';
 import { NONCE_COOKIE } from '../google';
+import { origemDoAcesso, registrarLogin } from '../../../lib/origemAcesso';
 
 // Retorno do Google (login ou vínculo da conta). O state assinado precisa casar com o nonce do cookie.
-export const GET: APIRoute = async ({ url, cookies, redirect }) => {
+export const GET: APIRoute = async ({ url, cookies, redirect, request, clientAddress }) => {
   const estado = await verificarEstado(url.searchParams.get('state'));
   const nonce = cookies.get(NONCE_COOKIE)?.value;
   cookies.delete(NONCE_COOKIE, { path: '/auth' });
@@ -44,12 +45,15 @@ export const GET: APIRoute = async ({ url, cookies, redirect }) => {
       return redirect('/conta');
     }
 
-    const r = await entrarComGoogle(tokens);
+    const acesso = origemDoAcesso(request, clientAddress);
+    const r = await entrarComGoogle(tokens, acesso);
     switch (r.tipo) {
       case 'sessao':
+        registrarLogin(r.usuario.id, r.usuario.tenantId, 'google', acesso);
         setSessionCookie(cookies, await signSession(r.usuario));
         return redirect(estado.next ?? '/dashboard');
       case 'onboarding':
+        registrarLogin(r.usuario.id, null, 'google', acesso);
         setOnboardingCookie(cookies, await signOnboarding(r.usuario));
         return redirect('/auth/cadastro-complemento');
       default:
