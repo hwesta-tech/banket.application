@@ -275,7 +275,7 @@ export async function aprovarAssumir(id: string, emailDestino: string, observaca
 }
 
 /** Posse conferida: remove o perfil (e a empresa, se não sobrar unidade) e guarda a exclusão. Avisa quem pediu. */
-export async function aprovarRemocao(id: string, observacao: string | null, equipeId: string): Promise<void> {
+export async function aprovarRemocao(id: string, observacao: string | null, equipeId: string | null): Promise<void> {
   const pedido = await withSystem(async (db) => {
     const r = await travarPedido(db, id, 'remover');
     const { rows } = await db.query<{ id: string; nome: string; documento: string | null; email_contato: string | null; telefone: string | null; whatsapp: string | null; espaco_id: string | null; place_id: string | null }>(
