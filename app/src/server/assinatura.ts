@@ -36,7 +36,7 @@ import {
   type MotivoRebaixamento,
 } from '../lib/planos/cobranca';
 import { emSaoPaulo } from '../lib/planos/trial';
-import { PIX_DIAS_PARA_PAGAR, PIX_QR_SEGUNDOS, cobrancaConfigurada, comStripe, idDe, instante, stripe } from '../lib/stripe';
+import { PIX_DIAS_PARA_PAGAR, PIX_QR_SEGUNDOS, cobrancaConfigurada, comStripe, configuracaoPortal, idDe, instante, stripe } from '../lib/stripe';
 import { emailLayout } from './emails';
 import { destinatarios, planoPorId, rebaixarParaBusca, registrarUpsell, trocarPlano, type Plano } from './planos';
 import {
@@ -235,7 +235,7 @@ async function obterOuCriarCliente(tenantId: string): Promise<{ clienteId: strin
       email: email ?? undefined,
       address: enderecoStripe(c),
       preferred_locales: ['pt-BR'],
-      metadata: { tenant_id: tenantId },
+      metadata: { app: 'banket', tenant_id: tenantId },
       tax_id_data: [{ type: taxId.type, value: taxId.value }],
     },
     { idempotencyKey: `banket-customer-${tenantId}-${Math.floor(Date.now() / 60_000)}` }
@@ -317,7 +317,7 @@ export async function iniciarCheckout(user: SessionUser, pedido: PedidoCheckout)
       await registrarUpsell(db, user, 'checkout_iniciado', null, { plano: plano.slug, ciclo: pedido.ciclo, forma: pedido.forma, adiar });
     });
     invalidar(tenantId);
-    const metadata = { tenant_id: tenantId, plano_id: plano.id };
+    const metadata = { app: 'banket', tenant_id: tenantId, plano_id: plano.id };
 
     if (pedido.forma === 'cartao') {
       if (adiar && fimTeste!.getTime() - Date.now() < ANTECEDENCIA_MINIMA_CHECKOUT_MS) {
@@ -481,8 +481,14 @@ export async function abrirPortal(user: SessionUser, trocarCartao: boolean): Pro
   return comStripe(async () => {
     const c = await withTenant(user.tenantId, (db) => carregarCobranca(db, user.tenantId));
     if (!c?.stripe_customer_id) throw new UserError('Sua empresa ainda não tem assinatura.');
+    const configuracao = await configuracaoPortal();
+    if (!configuracao) {
+      console.error('[stripe] Portal do Cliente sem configuração do Banket: rode scripts/stripe-bootstrap.mjs');
+      throw new UserError('O portal de pagamentos está indisponível no momento. Fale com a equipe do Banket.');
+    }
     const sessao = await stripe().billingPortal.sessions.create({
       customer: c.stripe_customer_id,
+      configuration: configuracao,
       locale: 'pt-BR',
       return_url: appUrl('/configuracoes/financeiro'),
       ...(trocarCartao && temAssinatura(c) ? { flow_data: { type: 'payment_method_update' as const } } : {}),
@@ -556,7 +562,7 @@ export async function pixDaFatura(user: SessionUser, faturaId: string): Promise<
       automatic_payment_methods: { enabled: true, allow_redirects: 'never' },
       payment_method_options: { pix: { expires_after_seconds: PIX_QR_SEGUNDOS } },
       description: `Banket · fatura ${fatura.number || fatura.id}`,
-      metadata: { tenant_id: user.tenantId, invoice_id: fatura.id! },
+      metadata: { app: 'banket', tenant_id: user.tenantId, invoice_id: fatura.id! },
     });
     await s.invoices.attachPayment(fatura.id!, { payment_intent: pi.id });
     const confirmado = await s.paymentIntents.confirm(pi.id, {
@@ -583,8 +589,12 @@ export async function pixDaFatura(user: SessionUser, faturaId: string): Promise<
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Empresa dona de um objeto do Stripe: metadata.tenant_id (conferida) ou o customer. */
+/** Empresa dona de um objeto do Stripe: metadata.tenant_id (conferida) ou o customer. A conta Stripe é da Hwesta,
+ *  compartilhada com Yosp, Artabri e Embarke: objeto marcado com outro `metadata.app` (ou de um customer que não é
+ *  daqui) devolve null e o evento é ignorado, nunca vira erro. */
 export async function resolverTenant(obj: any): Promise<string | null> {
+  const app = obj?.metadata?.app || obj?.parent?.subscription_details?.metadata?.app;
+  if (app && app !== 'banket') return null;
   const meta = obj?.metadata?.tenant_id || obj?.subscription_details?.metadata?.tenant_id || obj?.parent?.subscription_details?.metadata?.tenant_id;
   const cliente = idDe(obj?.customer);
   const { rows } = await systemQuery<{ id: string }>(

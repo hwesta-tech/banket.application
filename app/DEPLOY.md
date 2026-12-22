@@ -157,6 +157,35 @@ dc logs -f webapp_$(cat .deploy-ativo)
 dc exec postgres psql -U banket_user banket_db
 ```
 
+## Stripe: virada para produção
+
+A conta Stripe é **a da Hwesta, compartilhada** com Yosp, Artabri e Embarke: cada sistema tem seus produtos
+(`lookup_key` `banket_*`), sua configuração do Portal do Cliente (`metadata.app = 'banket'`) e seu endpoint de webhook;
+todo objeto que o Banket cria leva `metadata.app = 'banket'` e o webhook ignora o que é de outro sistema. A chave
+`STRIPE_SECRET_KEY_PROD` é a chave live da conta (a mesma da Yosp, de propósito). Padrão: `/var/www/hwesta/stripe/README.md`.
+
+Até a virada, `STRIPE_AMBIENTE=dev` (sandbox). Pré-requisito: a Yosp já publicada com o webhook que ignora eventos de
+outros sistemas (sem isso, todo checkout do Banket faz o webhook da Yosp responder 500 e o Stripe acaba desativando o
+endpoint dela) e o Portal da Yosp com configuração própria.
+
+1. **Código publicado** (`make deploy`) com a configuração própria do Portal e o `metadata.app`. Continua em `dev`.
+2. **Backup**: `dc exec -T postgres pg_dump -U banket_user banket_db | gzip > ~/backup-banket-antes-stripe-live-$(date +%Y%m%d%H%M).sql.gz`
+3. **Webhook live** (Dashboard › Desenvolvedores › Webhooks, modo live, ou API): URL
+   `https://app.banket.com.br/api/webhooks/stripe`, versão da API `2026-09-30.endive`, eventos `invoice.*`,
+   `customer.subscription.*`, `checkout.session.completed`, `customer.updated`, `payment_method.attached`,
+   `charge.dispute.created`, `charge.refunded`, `refund.created`, `refund.updated`. Copie o `whsec_` **deste** endpoint
+   para `STRIPE_WEBHOOK_SECRET_PROD` no `.env` (hoje está o do endpoint da Yosp, que não serve).
+4. **Produtos, preços e Portal no live**: `node scripts/stripe-bootstrap.mjs --live --dry-run`, conferir, e
+   `node scripts/stripe-bootstrap.mjs --live`. Grava os `price_` live em `planos` e cria o Portal do Banket.
+   A partir daqui o app em `dev` não acha os preços na sandbox: siga direto para os passos 5 e 6.
+5. **Limpar a sandbox do banco**: `dc exec -T postgres psql -U banket_user -d banket_db -v ON_ERROR_STOP=1 < scripts/stripe-limpar-teste.sql`
+   (eventos `livemode = false`, faturas e o espelho da assinatura de teste; o plano das empresas fica).
+6. **Ligar**: `STRIPE_AMBIENTE=prod` no `.env` e `make deploy` (recria os contêineres; `restart` não relê o `.env`).
+   Conferir: `docker exec banket-webapp_$(cat .deploy-ativo)-1 printenv STRIPE_AMBIENTE`.
+7. **Prova real**: contratar o Essencial mensal no cartão com uma empresa da equipe → `stripe_events` com
+   `livemode = t` e sem `error`, plano promovido, e-mail/jornada recebidos → reembolsar pelo Dashboard. Repetir no Pix.
+8. **Jornadas de cobrança** no Manager (`billing.*`) em `live` para o Banket antes do primeiro cliente Pix.
+
 ## Banket Busca (busca.banket.com.br)
 
 A vitrine pública é um app à parte (`../busca`, contêiner `banket-busca` em `127.0.0.1:5176`), fora do blue-green do

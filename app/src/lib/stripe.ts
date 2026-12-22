@@ -34,6 +34,23 @@ export function stripe(): Stripe {
   return cliente;
 }
 
+/** Identificador do Banket nos objetos da conta Stripe da Hwesta (compartilhada com Yosp, Artabri e Embarke). */
+export const APP_STRIPE = 'banket';
+
+/**
+ * Configuração do Portal do Cliente do Banket: a marcada com metadata.app = 'banket' (criada por
+ * scripts/stripe-bootstrap.mjs). Cada sistema da conta tem a sua (título, links, recursos); sem a do Banket, só a padrão
+ * da conta se ela ainda não tem dono. Nunca a de outro sistema. Cache por processo.
+ */
+let portalId: string | null = null;
+export async function configuracaoPortal(): Promise<string | null> {
+  if (portalId) return portalId;
+  const lista = await stripe().billingPortal.configurations.list({ active: true, limit: 100 });
+  const escolhida = lista.data.find((c) => c.metadata?.app === APP_STRIPE) ?? lista.data.find((c) => c.is_default && !c.metadata?.app);
+  portalId = escolhida?.id ?? null;
+  return portalId;
+}
+
 export const webhookSecret = (): string | undefined => env('STRIPE_WEBHOOK_SECRET') || env(`STRIPE_WEBHOOK_SECRET_${ambienteStripe()}`);
 
 export const PIX_DIAS_PARA_PAGAR = 7;

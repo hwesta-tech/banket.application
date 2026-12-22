@@ -9,8 +9,9 @@
 //    por ele, e o checkout do app só aceita planos públicos): um Product e dois Prices em BRL (mensal e anual), com lookup_key banket_<slug>_mensal|anual. Grava stripe_product_id / stripe_price_mensal_id /
 //    stripe_price_anual_id em planos. Preço mudou no banco → novo Price (preços são imutáveis no Stripe). O Product
 //    leva a descrição do plano e a lista de recursos com os limites (marketing_features: Checkout e Portal).
-// 2. Portal do Cliente: trocar o cartão, ver faturas, atualizar dados fiscais. Troca de plano e cancelamento ficam
-//    no Banket (o Portal não conhece o Pix).
+// 2. Portal do Cliente (configuração própria, metadata.app = 'banket'; a conta Stripe é da Hwesta e compartilhada):
+//    trocar o cartão, ver faturas, atualizar dados fiscais. Troca de plano e cancelamento ficam no Banket (o Portal não
+//    conhece o Pix).
 //
 // Chave: --live usa STRIPE_SECRET_KEY_PROD; sem --live, STRIPE_SECRET_KEY_DEV (sandbox). STRIPE_SECRET_KEY, se
 // existir, tem prioridade. Lê também STRIPE_API_VERSION / APP_URL do ambiente ou do .env. Grava no banco via psql no contêiner
@@ -144,7 +145,7 @@ for (const plano of planos) {
     continue;
   }
   console.log(`${plano.nome} (${plano.slug})`);
-  const metadata = { plano_id: plano.id, plano_slug: plano.slug };
+  const metadata = { app: 'banket', plano_id: plano.id, plano_slug: plano.slug };
   let produto = plano.produto ? await stripe.products.retrieve(plano.produto).catch(() => null) : null;
   if (!produto) produto = (await stripe.products.search({ query: `metadata['plano_id']:'${plano.id}'` })).data[0] ?? null;
   if (!produto && !DRY) {
@@ -170,7 +171,9 @@ for (const plano of planos) {
   }
 }
 
-// Portal do Cliente (configuração padrão da conta Stripe).
+// Portal do Cliente: configuração PRÓPRIA do Banket (metadata.app = 'banket'). A conta Stripe é da Hwesta e
+// compartilhada com Yosp, Artabri e Embarke: a configuração padrão da conta é da Yosp e nunca é alterada aqui.
+// O app escolhe a configuração pela marca (lib/stripe.ts, configuracaoPortal).
 const appUrl = (env('APP_URL') || 'https://app.banket.com.br').replace(/\/$/, '');
 const portal = {
   features: {
@@ -186,16 +189,18 @@ const portal = {
     privacy_policy_url: `${appUrl}/privacidade`,
     terms_of_service_url: `${appUrl}/termos`,
   },
+  metadata: { app: 'banket' },
 };
-const configs = await stripe.billingPortal.configurations.list({ is_default: true, limit: 1 });
+const configs = await stripe.billingPortal.configurations.list({ active: true, limit: 100 });
+const propria = configs.data.find((c) => c.metadata?.app === 'banket');
 if (DRY) {
-  console.log(`\nPortal do Cliente: ${configs.data[0] ? `atualizaria ${configs.data[0].id}` : 'criaria a configuração padrão'}`);
-} else if (configs.data[0]) {
-  await stripe.billingPortal.configurations.update(configs.data[0].id, portal);
-  console.log(`\nPortal do Cliente: configuração padrão ${configs.data[0].id} atualizada`);
+  console.log(`\nPortal do Cliente: ${propria ? `atualizaria ${propria.id}` : 'criaria a configuração do Banket'}`);
+} else if (propria) {
+  await stripe.billingPortal.configurations.update(propria.id, portal);
+  console.log(`\nPortal do Cliente: configuração do Banket ${propria.id} atualizada`);
 } else {
   const c = await stripe.billingPortal.configurations.create(portal);
-  console.log(`\nPortal do Cliente: configuração ${c.id} criada`);
+  console.log(`\nPortal do Cliente: configuração do Banket ${c.id} criada`);
 }
 console.log('\nPronto. Webhook: https://app.banket.com.br/api/webhooks/stripe (eventos invoice.*, customer.subscription.*,');
 console.log('checkout.session.completed, customer.updated, payment_method.attached, charge.dispute.created, refund.created, refund.updated).');
