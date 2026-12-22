@@ -16,6 +16,7 @@ aplica planos e centraliza os chamados de suporte. O Manager **nunca** lê o ban
 | `users_status` | sim | liga/desliga o vínculo (`tenant_usuarios.ativo`); o último proprietário ativo não pode ser desativado (409) |
 | `users_reset_password` | **não** | o usuário redefine a senha sozinho em `/auth/recuperacao` |
 | `events`, `tickets` | sim | eventos ficam em `hwesta_events`; chamados pela tela **Suporte** |
+| `account_delete` | sim (22/12/2026) | `DELETE /accounts/:id`: remoção definitiva de empresa suspensa/cancelada (ver abaixo) |
 
 ## Arquivos
 

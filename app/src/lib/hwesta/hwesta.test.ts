@@ -151,6 +151,39 @@ describe('hwesta/handlers', () => {
     log.mockRestore();
   });
 
+  it('remoção definitiva: confirm, 404, 409 conta_ativa, 502 e 200 com o resultado', async () => {
+    const del = (adapter: HwestaAdapter, id: string, body: unknown) =>
+      createHwestaHandlers(adapter).accountDelete(
+        ctx(`/accounts/${id}`, { method: 'DELETE', params: { id }, body: body === undefined ? undefined : JSON.stringify(body) })
+      );
+    const resultado = {
+      removed_at: '2026-12-22T00:00:00.000Z', rows_deleted: { tenants: 1 }, files_deleted: 0,
+      copy: { path: '/x.tar.gz', bytes: 10, expires_at: '2027-01-21T00:00:00.000Z' }, stripe: { canceled_subscription: null },
+    };
+    const deleteAccount = vi.fn(async (id: string) => (id === CONTA ? resultado : null));
+    const caps = { ...adapterFalso().capabilities, account_delete: true };
+
+    expect((await del(adapterFalso({ deleteAccount }), CONTA, { confirm: CONTA })).status).toBe(501);
+    const ok = adapterFalso({ capabilities: caps, deleteAccount });
+    expect((await del(ok, CONTA, undefined)).status).toBe(400);
+    expect((await del(ok, CONTA, { confirm: 'outra' })).status).toBe(400);
+    expect(deleteAccount).not.toHaveBeenCalled();
+
+    const outra = '22222222-2222-4222-8222-222222222222';
+    expect((await del(ok, outra, { confirm: outra })).status).toBe(404);
+
+    const r = await del(ok, CONTA, { confirm: CONTA, requested_by: 'admin@hwesta.com', reason: 'pedido do cliente' });
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ ok: true, ...resultado });
+    expect(deleteAccount).toHaveBeenLastCalledWith(CONTA, { requestedBy: 'admin@hwesta.com', reason: 'pedido do cliente' });
+
+    const ativa = await del(adapterFalso({ capabilities: caps, deleteAccount: async () => { throw new HwestaError('conta_ativa', 409); } }), CONTA, { confirm: CONTA });
+    expect(ativa.status).toBe(409);
+    expect(await ativa.json()).toEqual({ error: 'conta_ativa' });
+    const stripe = await del(adapterFalso({ capabilities: caps, deleteAccount: async () => { throw new HwestaError('stripe_falhou', 502); } }), CONTA, { confirm: CONTA });
+    expect(stripe.status).toBe(502);
+  });
+
   it('eventos exigem assinatura e ignoram entrega repetida', async () => {
     const vistos = new Set<string>();
     const onEvent = vi.fn(async () => {});

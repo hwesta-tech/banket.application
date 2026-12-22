@@ -54,6 +54,9 @@ x-webapp: &webapp
     - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
     - GOOGLE_REDIRECT_URI=${GOOGLE_REDIRECT_URI:-}
     - UPLOAD_DIR=/data/uploads
+    # Cópias das contas removidas pelo Manager (server/remocaoConta.ts): .tar.gz 600, apagadas sozinhas depois de 30 dias
+    - CONTAS_REMOVIDAS_DIR=/data/contas-removidas
+    - CONTAS_REMOVIDAS_HOST_DIR=${CONTAS_REMOVIDAS_HOST_DIR:-/var/backups/banket/contas-removidas}
     # Cloudflare R2 (src/lib/storage.ts): STORAGE_DRIVER=r2 liga; bucket e token só do Banket
     - STORAGE_DRIVER=${STORAGE_DRIVER:-}
     - R2_ACCOUNT_ID=${R2_ACCOUNT_ID:-}
@@ -73,6 +76,8 @@ x-webapp: &webapp
     - HWESTA_MANAGER_KEY=${HWESTA_MANAGER_KEY:-}
   volumes:
     - uploads_data:/data/uploads
+    # Pasta do host (crie antes do deploy: install -d -m 700 /var/backups/banket/contas-removidas)
+    - ${CONTAS_REMOVIDAS_HOST_DIR:-/var/backups/banket/contas-removidas}:/data/contas-removidas
   # default: Postgres do próprio compose e o contêiner banket-busca; hwesta_net: rede compartilhada onde o Manager alcança http://banket:4321
   # (blue e green usam o mesmo alias; o Postgres fica só na rede default)
   networks:

@@ -62,6 +62,22 @@ export function createHwestaHandlers(adapter: HwestaAdapter) {
       return json(account);
     }),
 
+    // Remoção definitiva: só com `confirm` igual ao id (o Manager exige o código do app de autenticação antes de chamar).
+    accountDelete: guard(async ({ params, request }) => {
+      const no = need('account_delete'); if (no) return no;
+      if (!adapter.deleteAccount) return json({ error: 'não implementado' }, 501);
+      const id = String(params.id);
+      const body = await readJson(request);
+      if (!body || typeof body.confirm !== 'string' || body.confirm !== id) return json({ error: 'confirm deve ser igual ao id da conta' }, 400);
+      const result = await adapter.deleteAccount(id, {
+        requestedBy: typeof body.requested_by === 'string' ? body.requested_by : null,
+        reason: typeof body.reason === 'string' ? body.reason : null,
+      });
+      if (!result) return json({ error: 'Conta não encontrada' }, 404);
+      invalidateEntitlements(id);
+      return json({ ok: true, ...result });
+    }),
+
     accountEntitlements: guard(async ({ params, request }) => {
       const no = need('entitlements_push'); if (no) return no;
       const body = await readJson(request);

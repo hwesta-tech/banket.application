@@ -8,6 +8,8 @@ import { invalidateTenant } from '../membership';
 import { aplicarDoManager } from '../../server/planos';
 import { receberAvisoDaJornada } from '../../server/notificacoes';
 import { avisarStatusDaEmpresa } from '../../server/jornadasCobranca';
+import { ErroRemocao, removerConta } from '../../server/remocaoConta';
+import { invalidar as invalidarPlano } from '../planos/gating';
 import {
   HwestaError,
   type HwestaAccount, type HwestaAccountStatus, type HwestaAdapter, type HwestaEntitlements, type HwestaEvent, type HwestaPlan, type HwestaUser,
@@ -75,7 +77,7 @@ const adapter: HwestaAdapter = {
   version: (pkg as { version?: string }).version ?? '0.0.0',
   capabilities: {
     accounts: true, users: true, plans_catalog: true, entitlements_push: true, kill_switch: true,
-    users_status: true, users_reset_password: false, events: true, tickets: true,
+    users_status: true, users_reset_password: false, events: true, tickets: true, account_delete: true,
   },
 
   /** Catálogo do Banket (tabela planos): um item por plano ativo, com os recursos como capabilities. */
@@ -180,6 +182,27 @@ const adapter: HwestaAdapter = {
       expires_at: r.trial_ate ? String(r.trial_ate).slice(0, 10) : iso(r.expires_at),
       source: r.source ?? undefined, pushed_at: iso(r.pushed_at) ?? undefined,
     } as HwestaEntitlements;
+  },
+
+  /**
+   * Remoção definitiva (server/remocaoConta.ts): só empresa suspensa ou cancelada; cancela a assinatura no Stripe,
+   * guarda a cópia por 30 dias e apaga banco, disco e R2. Perfil importado do Busca volta à vitrine sem dono.
+   */
+  async deleteAccount(id, req) {
+    try {
+      const r = await removerConta(id, req);
+      if (r) {
+        invalidateTenant(id);
+        invalidarPlano(id);
+      }
+      return r;
+    } catch (err) {
+      if (err instanceof ErroRemocao) {
+        if (err.status >= 500) console.error(`[hwesta] remoção da conta ${id}:`, err.message);
+        throw new HwestaError(err.codigo, err.status);
+      }
+      throw err;
+    }
   },
 
   async setUserStatus(accountId, userId, status) {

@@ -198,3 +198,48 @@ export async function copiarArquivo(tenantId: string, key: string, folder: strin
   const novo = `${folder}/${crypto.randomUUID()}${path.extname(key).toLowerCase()}`;
   return saveFile(tenantId, novo, conteudo);
 }
+
+// ---------------------------------------------------------------------------
+// Empresa inteira (remoção definitiva da conta, server/remocaoConta.ts)
+// ---------------------------------------------------------------------------
+
+/** Pasta de uploads da empresa no disco ({UPLOAD_DIR}/{tenantId}). */
+export function pastaDaEmpresa(tenantId: string): string {
+  if (!/^[0-9a-f-]{36}$/i.test(tenantId)) throw new Error('Empresa inválida');
+  return path.join(baseDir(), tenantId);
+}
+
+/** Operações por chave do bucket ({tenantId}/{pasta}/{arquivo}); null quando o R2 não está ligado. */
+export interface BucketEmpresa {
+  listar(prefixo: string): Promise<string[]>;
+  ler(chave: string): Promise<Buffer>;
+  gravar(chave: string, conteudo: Uint8Array): Promise<void>;
+  apagar(chave: string): Promise<void>;
+}
+
+export function bucketDaEmpresa(): BucketEmpresa | null {
+  if (!r2Ligado()) return null;
+  return {
+    async listar(prefixo) {
+      const chaves: string[] = [];
+      let token: string | undefined;
+      do {
+        const pagina = await s3().send(new ListObjectsV2Command({ Bucket: bucket(), Prefix: prefixo, ContinuationToken: token }));
+        for (const item of pagina.Contents ?? []) if (item.Key) chaves.push(item.Key);
+        token = pagina.IsTruncated ? pagina.NextContinuationToken : undefined;
+      } while (token);
+      return chaves;
+    },
+    async ler(chave) {
+      const out = await s3().send(new GetObjectCommand({ Bucket: bucket(), Key: chave }));
+      if (!out.Body) throw new Error(`objeto vazio: ${chave}`);
+      return Buffer.from(await out.Body.transformToByteArray());
+    },
+    async gravar(chave, conteudo) {
+      await s3().send(new PutObjectCommand({ Bucket: bucket(), Key: chave, Body: conteudo, ContentType: contentTypeFor(chave) }));
+    },
+    async apagar(chave) {
+      await s3().send(new DeleteObjectCommand({ Bucket: bucket(), Key: chave }));
+    },
+  };
+}

@@ -13,6 +13,8 @@ export interface HwestaCapabilities {
   users_reset_password: boolean;
   events: boolean;
   tickets: boolean;
+  /** DELETE {prefix}/accounts/:id — remoção definitiva (22/12/2026). */
+  account_delete?: boolean;
 }
 
 export interface HwestaPlan {
@@ -62,6 +64,22 @@ export interface HwestaEntitlements {
   expires_at: string | null;
   source?: string;
   pushed_at?: string;
+}
+
+/** Pedido de remoção definitiva (DELETE {prefix}/accounts/:id). `confirm` já foi conferido pelo handler. */
+export interface HwestaAccountDeleteRequest {
+  requestedBy: string | null;
+  reason: string | null;
+}
+
+/** Resposta 200 da remoção definitiva (campos extras do app podem vir junto). */
+export interface HwestaAccountDeletion {
+  removed_at: string;
+  rows_deleted: Record<string, number>;
+  files_deleted: number;
+  copy: { path: string; bytes: number; expires_at: string };
+  stripe: { canceled_subscription: string | null; [k: string]: unknown };
+  [k: string]: unknown;
 }
 
 export interface HwestaEvent {
@@ -120,6 +138,12 @@ export interface HwestaAdapter {
 
   applyEntitlements(accountId: string, ent: HwestaEntitlements): Promise<boolean>;
   getEntitlements(accountId: string): Promise<HwestaEntitlements | null>;
+
+  /**
+   * Remoção definitiva (capability account_delete). null = conta inexistente (404). Conta ativa → HwestaError('conta_ativa', 409);
+   * falha no meio de pagamento → HwestaError(_, 502); falha na cópia → HwestaError(_, 500). Em qualquer erro nada é apagado.
+   */
+  deleteAccount?(id: string, req: HwestaAccountDeleteRequest): Promise<HwestaAccountDeletion | null>;
 
   setUserStatus?(accountId: string, userId: string, status: 'active' | 'inactive'): Promise<HwestaUser | null>;
   resetUserPassword?(accountId: string, userId: string): Promise<boolean>;

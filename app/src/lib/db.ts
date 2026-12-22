@@ -125,3 +125,13 @@ export async function emSequencia<T extends readonly unknown[]>(passos: { [K in 
   for (const passo of passos as readonly (() => Promise<unknown>)[]) resultados.push(await passo());
   return resultados as unknown as T;
 }
+
+/**
+ * Conexão própria com o papel de sistema, fora dos pools (operação longa e rara que não pode ocupar as 3 conexões de
+ * login/cadastro: remoção definitiva de conta). Quem chama fecha com `end()`.
+ */
+export async function conexaoDedicada(): Promise<pg.Client> {
+  const client = new pg.Client({ connectionString: env('DATABASE_URL_SYSTEM') ?? env('DATABASE_URL'), statement_timeout: 300_000 });
+  await client.connect();
+  return client;
+}

@@ -1548,6 +1548,11 @@ Snippet oficial, fonte única dos IDs e só em produção: `app.banket.com.br` =
   Banket fica em `src/lib/hwesta/adapter.ts` (conexão de sistema) e nas `capabilities` que ele declara.
 - **Kill-switch**: `tenants.status` ≠ `active` → o middleware redireciona para `/conta-suspensa` (API: 403
   `ACCOUNT_SUSPENDED`). O status vem em `getMembership`; ao mudá-lo, chame `invalidateTenant()`.
+- **Remoção definitiva** (22/12/2026, `server/remocaoConta.ts`): `DELETE /api/hwesta/v1/accounts/:id` (capability
+  `account_delete`) só para empresa suspensa/cancelada: cancela a assinatura no Stripe, guarda a cópia `.tar.gz` por
+  30 dias em `/var/backups/banket/contas-removidas` (host; `CONTAS_REMOVIDAS_DIR` no contêiner) e apaga banco (tabelas
+  descobertas pelas FKs), disco e R2. Perfil importado do Busca volta à vitrine sem dono. Tabela nova com
+  `tenant_id ... ON DELETE CASCADE` entra sozinha; FK nova que forme ciclo faz a remoção falhar (500, nada apagado).
 - **Planos**: o catálogo é do Manager; aqui só o snapshot em `hwesta_entitlements`. Use `can()`/`limit()`/
   `withinLimit()` de `lib/hwesta`. Empresa sem snapshot não sofre restrição; nenhum limite é aplicado hoje.
 - **Suporte** (`/suporte`, `server/suporte.ts`): chamados abertos no helpdesk do Manager; cada usuário vê os seus,

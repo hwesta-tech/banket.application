@@ -4,6 +4,8 @@
 // perfis do Busca (a cada hora), a renovação dos tokens do Instagram (a cada 6 h) e o aviso de prazo vencendo no WhatsApp (server/busca/respostas.ts). Idempotente: as
 // duas cores do blue-green podem rodar ao mesmo tempo (dedup em plano_avisos e troca de plano com FOR UPDATE).
 // Iniciado uma vez no módulo do middleware; o guard em globalThis segura o HMR do dev.
+// Uma vez por dia (por processo; idempotente entre as cores): apaga as cópias de contas removidas com mais de 30 dias
+// (server/remocaoConta.ts).
 // Junto, o laço de 15 s da fila das Jornadas do Manager Hwesta (lib/hwesta/jornadas.ts; reserva com SKIP LOCKED).
 import { varrerCobranca } from './assinatura';
 import { varrerTrials } from './planos';
@@ -13,13 +15,16 @@ import { processarPendentesInstagram } from './inbox/instagram';
 import { iniciarEnvioJornadas } from '../lib/hwesta/jornadas';
 import { varrerPrimeiroValor } from './jornadas';
 import { varrerCobrancaJornadas, varrerFaturasVencidas } from './jornadasCobranca';
+import { limparCopiasVencidas } from './remocaoConta';
 
 const INTERVALO_MS = 10 * 60_000;
 const PRIMEIRA_MS = 30_000;
 const RESPOSTAS_MS = 60 * 60_000;
 const INSTAGRAM_MS = 6 * 60 * 60_000;
+const COPIAS_MS = 24 * 60 * 60_000;
 let ultimaTaxa = 0;
 let ultimoInstagram = 0;
+let ultimaLimpezaCopias = 0;
 
 async function tique(): Promise<void> {
   try {
@@ -79,6 +84,15 @@ async function tique(): Promise<void> {
     if (n) console.log(`[agendador] jornadas: ${n} aviso(s) de fatura vencida`);
   } catch (err) {
     console.error('[agendador] avisos de fatura vencida falharam:', err);
+  }
+  if (Date.now() - ultimaLimpezaCopias >= COPIAS_MS) {
+    try {
+      const n = await limparCopiasVencidas();
+      ultimaLimpezaCopias = Date.now();
+      if (n) console.log(`[agendador] contas removidas: ${n} cópia(s) vencida(s) apagada(s)`);
+    } catch (err) {
+      console.error('[agendador] limpeza das cópias de contas removidas falhou:', err);
+    }
   }
   try {
     const n = await avisarPrazosVencendo();
