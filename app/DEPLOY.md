@@ -162,7 +162,7 @@ dc exec postgres psql -U banket_user banket_db
 A conta Stripe é **a da Hwesta, compartilhada** com Yosp, Artabri e Embarke: cada sistema tem seus produtos
 (`lookup_key` `banket_*`), sua configuração do Portal do Cliente (`metadata.app = 'banket'`) e seu endpoint de webhook;
 todo objeto que o Banket cria leva `metadata.app = 'banket'` e o webhook ignora o que é de outro sistema. A chave
-`STRIPE_SECRET_KEY_PROD` é a chave live da conta (a mesma da Yosp, de propósito). Padrão: `/var/www/hwesta/stripe/README.md`.
+`STRIPE_SECRET_KEY_PROD` é a chave live da conta (a mesma da Yosp, de propósito). Padrão: `/var/www/hwesta/docs/padrao-integracao-stripe.md`.
 
 Até a virada, `STRIPE_AMBIENTE=dev` (sandbox). Pré-requisito: a Yosp já publicada com o webhook que ignora eventos de
 outros sistemas (sem isso, todo checkout do Banket faz o webhook da Yosp responder 500 e o Stripe acaba desativando o
