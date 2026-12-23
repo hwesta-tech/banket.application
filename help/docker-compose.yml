@@ -9,6 +9,7 @@ name: banket-help
 
 services:
   banket-help:
+    cpus: 2  # limite após o incidente de 2026-12-23
     build:
       context: .
       dockerfile: Dockerfile

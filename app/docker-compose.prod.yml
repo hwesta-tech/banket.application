@@ -92,16 +92,19 @@ x-webapp: &webapp
 
 services:
   webapp_blue:
+    cpus: 2  # limite após o incidente de 2026-12-23
     <<: *webapp
     ports:
       - "127.0.0.1:${APP_PORT_BLUE:-5168}:4321"
 
   webapp_green:
+    cpus: 2  # limite após o incidente de 2026-12-23
     <<: *webapp
     ports:
       - "127.0.0.1:${APP_PORT_GREEN:-5169}:4321"
 
   postgres:
+    cpus: 4  # limite após o incidente de 2026-12-23
     image: postgres:15-alpine
     restart: unless-stopped
     environment:

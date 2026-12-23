@@ -11,6 +11,7 @@ name: banket-busca
 
 services:
   busca:
+    cpus: 2  # limite após o incidente de 2026-12-23
     build:
       context: ..
       dockerfile: busca/Dockerfile
